@@ -4,7 +4,7 @@
 
 ### Dependencies
 
-- Bump @types/node
+- Bump @types/node from 26.6.6 to 26.6.11 in the dependencies group ([#250](https://github.com/unbraind/pm-linear/pull/250))
 - Bump the codeql-action group with 2 updates ([#248](https://github.com/unbraind/pm-linear/pull/248))
 - Bump @unbrained/pm-cli from 2026.11.23 to 2026.11.24 in the pm-toolchain group ([#246](https://github.com/unbraind/pm-linear/pull/246))
 
