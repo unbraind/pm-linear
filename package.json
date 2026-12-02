@@ -60,9 +60,9 @@
   },
   "devDependencies": {
     "@types/node": "26.6.11",
-    "@unbrained/pm-cli": "2026.11.24",
-    "pm-changelog": "2026.11.20",
-    "pm-ops": "2026.11.22",
+    "@unbrained/pm-cli": "2026.11.29",
+    "pm-changelog": "2026.11.27",
+    "pm-ops": "2026.11.27",
     "typescript": "7.0.2",
     "yaml": "2.9.1"
   },
