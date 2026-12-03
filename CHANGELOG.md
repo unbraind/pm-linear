@@ -1,6 +1,12 @@
 # Changelog
 
-## 2026.11.27 - 2026-11-27
+## Unreleased
+
+### Dependencies
+
+- Bump tar and @unbrained/pm-cli
+
+## 2026.11.27 - 2026-12-02
 
 ### Dependencies
 
