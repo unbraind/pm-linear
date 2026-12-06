@@ -6,11 +6,13 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-linear#198","github_author:unbraind"
 created_at: "2026-11-01T10:57:45Z"
-updated_at: "2026-11-26T12:33:42.669Z"
+updated_at: "2026-12-06T11:54:03.072Z"
 closed_at: "2026-11-02T22:08:16Z"
 completed_at: "2026-11-02T22:08:16Z"
 author: pm-github
 release: v2026.11.04
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-linear-29uv,related,"2026-12-06T11:54:03.054Z",pm-github,"cli:update:dep",detected
 close_reason: "Closed on GitHub as completed on 2026-11-02T22:08:16Z"
 github_close_reason: "Closed on GitHub as completed on 2026-11-02T22:08:16Z"
 github_closed_at: "2026-11-02T22:08:16Z"

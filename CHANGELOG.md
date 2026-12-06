@@ -4,7 +4,7 @@
 
 ### Dependencies
 
-- Bump the pm-github-workflows group with 2 updates
+- Bump the pm-github-workflows group with 2 updates ([#254](https://github.com/unbraind/pm-linear/pull/254))
 
 ## 2026.11.27 - 2026-12-02
 
