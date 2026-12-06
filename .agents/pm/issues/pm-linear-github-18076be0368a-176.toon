@@ -6,11 +6,13 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-linear#176","github_author:unbraind"
 created_at: "2026-10-25T21:55:12Z"
-updated_at: "2026-11-26T12:33:42.127Z"
+updated_at: "2026-12-06T11:54:02.912Z"
 closed_at: "2026-10-26T08:22:39Z"
 completed_at: "2026-10-26T08:22:39Z"
 author: pm-github
 release: v2026.10.26
+dependencies[1]{id,kind,created_at,author,source_kind,author_source}:
+  pm-linear-1y6b,related,"2026-12-06T11:54:02.760Z",pm-github,"cli:update:dep",detected
 close_reason: "Closed on GitHub as completed on 2026-10-26T08:22:39Z; closing PR https://github.com/unbraind/pm-linear/pull/179 (\"Point the npm homepage at the package catalog and link the author\")"
 github_close_reason: "Closed on GitHub as completed on 2026-10-26T08:22:39Z; closing PR https://github.com/unbraind/pm-linear/pull/179 (\"Point the npm homepage at the package catalog and link the author\")"
 github_closed_at: "2026-10-26T08:22:39Z"
