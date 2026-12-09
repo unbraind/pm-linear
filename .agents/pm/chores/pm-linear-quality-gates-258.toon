@@ -6,16 +6,19 @@ status: open
 priority: 2
 tags[1]: "gh:unbraind/pm-linear#258"
 created_at: "2026-12-09T01:55:01.857Z"
-updated_at: "2026-12-09T02:20:03.873Z"
+updated_at: "2026-12-09T02:35:24.504Z"
 author: codex-agent
-comments[6]{created_at,author,text}:
+comments[9]{created_at,author,text}:
   "2026-12-09T01:55:07.661Z",codex-agent,"Confirmed the pinned pm-ops version exports both gates. Measure the baseline with canonical policy, then extract shared implementation and fixture helpers, preserving runtime behavior and unchanged coverage thresholds."
   "2026-12-09T01:55:39.847Z",codex-agent,"Canonical baseline at 50 tokens and 0% threshold: ESLint reports 79 errors and no warnings; duplication reports 169 clone pairs and 1,392 of 18,129 duplicated lines. Add the optional ESLint, Babel, and jscpd tool peers explicitly without bumping pm-ops. Existing quick and deep CI call release:check directly."
   "2026-12-09T02:10:35.856Z",codex-agent,"The gates are wired after typecheck and before build. Baseline 79 ESLint errors and 169 clone pairs is down to zero of each. Shared option parsing, result projection, mutation payload preparation, loopback fixture setup and disposable revert infrastructure preserve the existing paths. Three single-line ESLint exceptions retain the two lazy SDK loads and the runtime-selected historical comparison module."
   "2026-12-09T02:11:49.510Z",codex-agent,"Disposable regressions: removing either quality command from release:check failed its wiring assertion, and replacing either launcher with a successful no-op failed its behavioral test. The unchanged copy passed all three tests again. The pinned pm test runner also reported all three passing with its schema context."
   "2026-12-09T02:16:19.219Z",codex-agent,"The three quality regression cases pass on the Node 22.18 engines floor. The sync-result reversion suite proved ten failing mutations, including a fetched-payload leak in the shared CLI renderer, followed by two restored controls passing. The original checkout was unchanged. Strict tracker health with a clean user home passes; the ordinary user home reports the existing managed-extension host-version skew."
   "2026-12-09T02:19:56.542Z",codex-agent,"Ready for review. Node 26 lint, duplication, production typecheck, test typecheck, and docstring gates pass. Production dependency audit is clean. No existing locked dependency version changed. Full local testing is running with the requested time cap and the touched behavioural files are being checked by name. Exact-head npm CI will run the unchanged coverage thresholds."
-files[13]{path,scope}:
+  "2026-12-09T02:26:19.121Z",codex-agent,"Verified the Greptile finding on the previous head. The common seed helper replaced an adjacent 20,002-file archive setup by mistake, so the observational entry-budget test no longer reached its intended limit. Restored the original synthetic archive loop before the refusal check. Production code and thresholds are unchanged in the follow-up."
+  "2026-12-09T02:32:20.309Z",codex-agent,"The first exact-head CI run reported 471 of 472 passing on both Node 22 and 26, with just the missing archive assertion failing. The Node 26 coverage counters cleared the unchanged thresholds, but the release gate correctly failed that run. The local default npm test hit the 20-minute budget after 134 passes and no assertion failures; the named quick-profile checks continue."
+  "2026-12-09T02:35:17.821Z",codex-agent,"Archive regression proof: removing only the restored loop in a disposable copy makes the test fail with access_denied instead of local_read_failed, matching both first-head CI runs. The restored loop has the same 20,002 files and placement as main. Lint, duplication, production and test typechecking are green after the fix. The restored case and the named suite are still running locally, with final confirmation delegated to exact-head CI."
+files[14]{path,scope}:
   .github/workflows/ci-deep.yml,project
   .github/workflows/ci.yml,project
   index.ts,project
@@ -25,11 +28,12 @@ files[13]{path,scope}:
   scripts/lint.ts,project
   scripts/script-launcher.ts,project
   scripts/verify-release-publish-attestation.ts,project
+  test/import-isolation-budget.test.ts,project
   test/quality-gates.test.ts,project
   test/support/linear-fixtures.ts,project
   test/support/packed-hosts.ts,project
   test/support/revert-proof.ts,project
-tests[10]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+tests[11]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test test/quality-gates.test.ts,project,codex-agent,"2026-12-09T02:10:32.600Z",local_mutation,quality/lint-duplication-gates-258
   npm run lint,project,codex-agent,"2026-12-09T02:10:32.600Z",local_mutation,quality/lint-duplication-gates-258
   npm run duplication,project,codex-agent,"2026-12-09T02:10:32.600Z",local_mutation,quality/lint-duplication-gates-258
@@ -40,6 +44,7 @@ tests[10]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "npm run release:check",project,codex-agent,"2026-12-09T02:10:32.600Z",local_mutation,quality/lint-duplication-gates-258
   "bun run release:check",project,codex-agent,"2026-12-09T02:10:32.600Z",local_mutation,quality/lint-duplication-gates-258
   node test/revert-sync-result-contract.ts,project,codex-agent,"2026-12-09T02:11:46.666Z",local_mutation,quality/lint-duplication-gates-258
+  node --test test/import-isolation-budget.test.ts,project,codex-agent,"2026-12-09T02:32:16.804Z",local_mutation,quality/lint-duplication-gates-258
 docs[1]{path,scope}:
   README.md,project
 github_number: 258

@@ -18,6 +18,10 @@ test("import mirror policy preserves preview/apply parity above the observationa
   const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" }); await pm.init("isolation");
   const issue = mirrorSource("archive-provider", "ARCHIVE-1", "Before");
   const { id, located, before, history } = await seedMirror(root, pm, issue);
+  const archive = join(root, "audit-archive"); await mkdir(archive);
+  // These regular persisted audit files are independent of the one active item.
+  // Native 10,002-item trackers likewise exceed 20,000 item/history entries.
+  for (let index = 0; index < 20001; index += 2) await Promise.all([index, index + 1].map((entry) => writeFile(join(archive, `event-${entry}.json`), '{"legacyAudit":true}\n')));
   await assert.rejects(previewLinearOwnership({ item: id }, root), (error: unknown) => {
     assert.ok(error instanceof Error && "code" in error); assert.equal(error.code, "local_read_failed", "read-only observation keeps its 20,000-entry boundary"); return true;
   });
