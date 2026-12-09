@@ -1,3 +1,15 @@
+import {
+  onBody,
+  attachFixtureProvider,
+  isolatedTrackerEnv,
+  plainTracker,
+  readNativeDocument,
+  activateLinearHarness,
+  issueSchema,
+  completePage,
+  exposeFixturePm,
+  validateViewer,
+} from "./support/linear-fixtures.ts";
 import { testDepth } from "./support/depth.ts";
 /** Ownership previews use real SDK trackers, an observable wire, and no git executable. */
 import assert from "node:assert/strict";
@@ -7,9 +19,46 @@ import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { acquireLock, canonicalDocument, parseTags, normalizeItemId, normalizeStatusInput, resolveRuntimeStatusRegistry, locateItem, PmCliError, PmClient, readLocatedItem, readSettings } from "@unbrained/pm-cli/sdk";
-import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension, { buildItemPlan, itemToLinearPayload, linearEstimateScaleRevision, readLinearEstimate, LINEAR_OWNERSHIP_FIELDS, LinearOwnershipRefusal, parseStatusMap, previewLinearOwnership, syncLinearIssues, buildAtomicImportMutations, negotiateLinearSchema, captureLinearThread, fetchLinearDependencyClosure, invertStatusMap, resolveLinearStateName, resolveCycleId, resolveLabelIds, parseProjectMap, resolveProjectTag, parseFieldMap, resolvePmField, indexItemsByLinearId, type LinearIssue, type SyncResult, type LinearOwnershipOptions, type LinearOwnershipSnapshot, type PreparedLinearImport } from "../index.ts";
+import {
+  acquireLock,
+  canonicalDocument,
+  parseTags,
+  normalizeItemId,
+  normalizeStatusInput,
+  resolveRuntimeStatusRegistry,
+  PmCliError,
+  PmClient,
+  readSettings,
+} from "@unbrained/pm-cli/sdk";
+import {
+  buildItemPlan,
+  itemToLinearPayload,
+  linearEstimateScaleRevision,
+  readLinearEstimate,
+  LINEAR_OWNERSHIP_FIELDS,
+  LinearOwnershipRefusal,
+  parseStatusMap,
+  previewLinearOwnership,
+  syncLinearIssues,
+  buildAtomicImportMutations,
+  negotiateLinearSchema,
+  captureLinearThread,
+  fetchLinearDependencyClosure,
+  invertStatusMap,
+  resolveLinearStateName,
+  resolveCycleId,
+  resolveLabelIds,
+  parseProjectMap,
+  resolveProjectTag,
+  parseFieldMap,
+  resolvePmField,
+  indexItemsByLinearId,
+  type LinearIssue,
+  type SyncResult,
+  type LinearOwnershipOptions,
+  type LinearOwnershipSnapshot,
+  type PreparedLinearImport,
+} from "../index.ts";
 
 import { referenceLifecycle } from "./native-reference.ts";
 import { installLinearCli } from "./support/installed-cli.ts";
@@ -31,17 +80,13 @@ async function durable(root: string) {
 
 /** Isolated read-only acquisition with observable request interleavings. */
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "linear-ownership-"));
-  const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" });
-  await pm.init("ownership");
+  const { root, pm } = await plainTracker("linear-ownership-", "ownership");
   const state = { rawIssuesBody: undefined as string | undefined, rawBody: undefined as string | undefined, issue: issue() as unknown, errors: undefined as unknown, status: 200, requests: [] as string[], onRead: undefined as (() => Promise<void>) | undefined };
   const plan = buildItemPlan(state.issue as LinearIssue, {});
   const created = await pm.create({ ...plan, id: "selected", type: "Task", tags: plan.tags.join(","), unset: ["parent", "goal", "objective", "sprint", "release"], createMode: "progressive" });
   const id = created.item.id;
   const server = http.createServer((req, res) => {
-    let body = "";
-    req.on("data", (chunk: Buffer) => { body += chunk.toString(); });
-    req.on("end", () => { void (async () => {
+    onBody(req, (body) => { void (async () => {
       const request = JSON.parse(body) as { query: string };
       state.requests.push(request.query);
       await state.onRead?.();
@@ -50,26 +95,12 @@ async function fixture(t: TestContext) {
       // A GraphQL server cannot return team fields that the caller omitted.
       const selected = structuredClone(state.issue) as LinearIssue;
       if (selected && typeof selected === "object" && !/\bteam\s*\{/.test(request.query)) delete selected.team;
-      const pageInfo = { hasNextPage: false, endCursor: null };
-      const data = request.query.includes("LinearSchema") ? {
-        teams: { nodes: [{ id: "team", key: "ENG", cyclesEnabled: false, triageEnabled: false,
-          issueEstimationType: "notUsed", defaultIssueState: null,
-          states: { nodes: [{ id: "state", ...provider.state }], pageInfo } }] },
-        issueLabels: { nodes: provider.labels.nodes.map((label, index) => ({ id: `label-${index}`, name: label.name })), pageInfo },
-      } : request.query.includes("issues(") ? { issues: { nodes: [selected], pageInfo } } : { issue: selected };
+      const data = request.query.includes("LinearSchema") ? issueSchema("ENG", provider)
+        : request.query.includes("issues(") ? { issues: { nodes: [selected], pageInfo: completePage } } : { issue: selected };
       res.end((request.query.includes("issues(") ? state.rawIssuesBody : undefined) ?? state.rawBody ?? JSON.stringify({ data, errors: state.errors }));
     })(); });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address(); assert.ok(addr && typeof addr !== "string");
-  const changes = { LINEAR_API_KEY: "synthetic-key", LINEAR_API_BASE_URL: `http://127.0.0.1:${addr.port}/graphql`, GIT_CEILING_DIRECTORIES: tmpdir(), PATH: root };
-  const saved = Object.fromEntries(Object.keys(changes).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, changes);
-  t.after(async () => {
-    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(root, { recursive: true, force: true });
-  });
+  await attachFixtureProvider(t, server, isolatedTrackerEnv(root), () => rm(root, { recursive: true, force: true }));
   return { root, pm, id, state, options: { item: id } satisfies LinearOwnershipOptions };
 }
 
@@ -113,7 +144,7 @@ test("known bases distinguish disjoint edits and same-field conflicts; absent ba
 
 test("CLI agrees with SDK in JSON and native TOON dispatch, including baseline files and typed input errors", async (t) => {
   const { root, options } = await fixture(t);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   const sdk = await previewLinearOwnership(options, root);
   for (const global of [{ json: true }, {}]) {
     const result = await harness.runCommand({ command: "linear ownership", pmRoot: root, options, global });
@@ -138,7 +169,7 @@ test("CLI agrees with SDK in JSON and native TOON dispatch, including baseline f
 
 test("ownership shares every import writer and preserves team provenance and saved mappings", async (t) => {
   const { root, pm, state, options } = await fixture(t);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   const team = { id: "team", key: "ENG", issueEstimationType: "fibonacci", issueEstimationAllowZero: false, issueEstimationExtended: false };
   const conversion = { teamId: team.id, scaleRevision: linearEstimateScaleRevision(team), entries: [{ points: 5, minutes: 240 }] };
   const file = join(root, "estimate-mapping.json"); await writeFile(file, JSON.stringify(conversion));
@@ -250,10 +281,7 @@ test("access refusals, ambiguous links and concurrent observations fail safely",
 });
 
 /** Reference field hashes come only from the SDK's persistence canonicalizer. */
-async function stateFromSdk(root: string, id: string) {
-  const located = await locateItem(root, id); assert.ok(located);
-  return (await readLocatedItem(located, { schema: (await readSettings(root)).schema })).document;
-}
+const stateFromSdk = readNativeDocument;
 
 /** Digest the canonical SDK document without handwritten whitespace or metadata normalization. */
 function hashes(document: Awaited<ReturnType<typeof stateFromSdk>>) {
@@ -391,7 +419,7 @@ test("custom status aliases and provider names use the same importer mapping and
   await assert.rejects(previewLinearOwnership({ ...options, statusMap: { Done: "missing-status" } }, root), refused("invalid_input"));
   await assert.rejects(previewLinearOwnership({ ...options, statusMap: { Done: "open", done: "reviewing" } }, root), refused("invalid_input"));
   (state.issue as LinearIssue).state = { name: "__proto__", type: "started" };
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   const proto = await harness.runCommand({ command: "linear ownership", pmRoot: root, options: { ...options, statusMap: "__proto__=ongoing" }, global: { json: true } });
   assert.deepEqual(proto.result, await previewLinearOwnership({ ...options, statusMap: Object.fromEntries([["__proto__", "reviewing"]]) }, root));
   (state.issue as LinearIssue).state = { name: "Done", type: "unstarted" };
@@ -446,7 +474,7 @@ test("review class: preview verdicts match the real import status mapping", asyn
   assert.equal(report.fields.find((field) => field.field === "status")?.decision, "conflict");
   const dry = await syncLinearIssues({ team: "ENG", limit: 1, atomic: true, forwardOnly: true, dryRun: true }, root);
   assert.equal(dry.prepared?.[0].status, "blocked");
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   const file = join(root, "acknowledged.json"); await writeFile(file, JSON.stringify(base));
   for (const global of [{ json: true }, {}]) {
     const cli = await harness.runCommand({ command: "linear ownership", pmRoot: root, options: { ...options, base: file }, global });
@@ -454,20 +482,25 @@ test("review class: preview verdicts match the real import status mapping", asyn
   }
 });
 
+/** Compare the ownership projection with the applied route's offline plan. */
+async function projectAndPreview(root: string, options: LinearOwnershipOptions) {
+  const report = await previewLinearOwnership(options, root);
+  const dry = await syncLinearIssues({ team: "ENG", limit: 1, atomic: true, forwardOnly: true, dryRun: true }, root);
+  return { report, dry };
+}
+
 test("review class: nullable and omitted provider objects round-trip through import and ownership", async (t) => {
   const { root, state, options } = await fixture(t);
   const native = issue();
   for (const type of ["duplicate", "cancelled", "mystery"]) {
     state.issue = { ...native, state: { name: "Canceled", type } };
-    const report = await previewLinearOwnership(options, root);
-    const dry = await syncLinearIssues({ team: "ENG", limit: 1, atomic: true, forwardOnly: true, dryRun: true }, root);
+    const { report, dry } = await projectAndPreview(root, options);
     assert.equal(dry.prepared?.[0].status, "closed");
     assert.equal(report.ok, true);
   }
   for (const cycle of [undefined, null, { name: null }, { name: "" }, { name: " Sprint Ω " }]) {
     state.issue = { ...native, cycle, assignee: undefined, project: undefined, customer: undefined };
-    const report = await previewLinearOwnership(options, root);
-    const dry = await syncLinearIssues({ team: "ENG", limit: 1, atomic: true, forwardOnly: true, dryRun: true }, root);
+    const { report, dry } = await projectAndPreview(root, options);
     assert.equal(dry.prepared?.length, 1);
     assert.equal(report.ok, true);
     assert.deepEqual(dry.prepared?.[0].tags, buildItemPlan(state.issue as LinearIssue, {}).tags);
@@ -508,7 +541,7 @@ test("review class: every malformed duplicate poisons its field in either row or
 
 test("review class: malformed envelopes always become typed field refusals in SDK and CLI", async (t) => {
   const { root, state, options } = await fixture(t);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   state.rawBody = "synthetic malformed response";
   await assert.rejects(previewLinearOwnership(options, root), refused("source_invalid"));
   for (const value of [null, [], 1, true, "body", {}, { extensions: {} }, { data: 1 }, { data: [] }, { errors: {} }, { errors: [null] }, { errors: [{ message: 1 }] }]) {
@@ -528,7 +561,7 @@ test("review class: malformed envelopes always become typed field refusals in SD
 
 test("review class: every source consumer rejects non-object envelopes before dereference", async (t) => {
   const { root, state, options } = await fixture(t);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   for (const value of [null, [], 1]) {
     state.rawBody = JSON.stringify(value);
     for (const action of [
@@ -615,26 +648,21 @@ test("review class: ambiguous current identities never become import targets in 
 
 test("review class: export and credential consumers validate every dereferenced container", async (t) => {
   const { root, state } = await fixture(t);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   for (const teams of [{ nodes: "bad" }, { nodes: [1] }, { nodes: [{ id: "team", states: { nodes: {} } }] }, { nodes: [{ id: "team", labels: { nodes: [{ name: 1 }] } }] }, { nodes: [{ id: "team", cycles: { nodes: [{ name: null, number: "bad" }] } }] }]) {
     state.rawBody = JSON.stringify({ data: { teams } });
     const result = await harness.runExporter({ exporter: "linear", pmRoot: root, options: { push: true, team: "ENG" }, global: { json: true } });
     assert.equal(result.exitCode, 2); assert.equal(result.errorCode, "source_invalid");
     assert.match((result.result as { field: string }).field, /^team/);
   }
-  for (const viewer of [undefined, null, {}]) {
-    state.rawBody = JSON.stringify({ data: { viewer } });
-    const result = await harness.runCommand({ command: "linear validate", pmRoot: root, options: { checkNetwork: true }, global: { json: true } });
-    const diagnostics = result.result as { networkOk: boolean; networkError: string };
-    assert.equal(diagnostics.networkOk, false);
-    assert.match(diagnostics.networkError, /returned no viewer/);
-  }
-  for (const viewer of [1, [], { id: {} }]) {
-    state.rawBody = JSON.stringify({ data: { viewer } });
-    const result = await harness.runCommand({ command: "linear validate", pmRoot: root, options: { checkNetwork: true }, global: { json: true } });
-    const diagnostics = result.result as { networkOk: boolean; networkError: string };
-    assert.equal(diagnostics.networkOk, false);
-    assert.match(diagnostics.networkError, /source_invalid.*viewer/);
+  for (const [viewers, expected] of [
+    [[undefined, null, {}], /returned no viewer/],
+    [[1, [], { id: {} }], /source_invalid.*viewer/],
+  ] as const) {
+    for (const viewer of viewers) {
+      state.rawBody = JSON.stringify({ data: { viewer } });
+      await validateViewer(harness, root, expected);
+    }
   }
 });
 
@@ -642,7 +670,7 @@ test("review class: export and credential consumers validate every dereferenced 
 test("review class: preflight source refusals survive host dispatch without losing typed fields", async (t) => {
   const { root, state } = await fixture(t);
   state.rawBody = "null";
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   const pre = await harness.runPreflightOverride({
     command: "linear sync", args: [], options: { team: "ENG" }, global: { json: true }, pm_root: root,
     decision: { enforce_item_format_gate: false, run_preflight_item_format_sync: false, run_extension_migrations: false, enforce_mandatory_migration_gate: false },
@@ -693,11 +721,7 @@ test("review class: import validates every selected page container before planni
 
 test("review class: legacy updates apply empty mapped values just like the shared dry-run plan", async (t) => {
   const { root, pm, state, options } = await fixture(t);
-  const bin = await mkdtemp(join(tmpdir(), "linear-empty-bin-"));
-  t.after(() => rm(bin, { recursive: true, force: true }));
-  await symlink(process.execPath, join(bin, "node"));
-  await symlink(join(import.meta.dirname, "../node_modules/.bin/pm"), join(bin, "pm"));
-  process.env.PATH = bin;
+  await exposeFixturePm(t, "linear-empty-bin-");
   await pm.create({ id: "peer", title: "Peer", unset: ["parent", "goal", "objective", "sprint", "release"], createMode: "progressive" });
   await pm.focus("peer");
   const before = await stateFromSdk(root, options.item);
@@ -715,7 +739,7 @@ test("review class: legacy updates apply empty mapped values just like the share
 
 test("review class: malformed export acknowledgements are typed and never report a confirmed write", async (t) => {
   const { root, pm, state, options } = await fixture(t);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   state.onRead = async () => {
     state.rawBody = state.requests.at(-1)?.includes("mutation") ? "null" : JSON.stringify({ data: { teams: { nodes: [{ id: "team" }] } } });
   };
@@ -734,7 +758,7 @@ test("review class: malformed export acknowledgements are typed and never report
 });
 
 test("review class: every import alias advertises the same complete apply-path flags", async () => {
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   const current = harness.assertFlags({ targetCommand: "linear import" });
   const alias = harness.assertFlags({ targetCommand: "linear-sync import", flags: current.flags.map((flag) => { assert.ok(typeof flag.long === "string"); return flag.long; }) });
   assert.deepEqual(alias.flags, current.flags);
@@ -746,7 +770,7 @@ test("review class: every offline import alias counts linked terminal items and 
     await pm.create({ id, title: id, status, description, closeReason: "Fixture completed", body: "", tags: "[]", unset: ["parent", "goal", "objective", "sprint", "release"], createMode: "progressive", allowDuplicate: true });
   }
   const before = (await pm.listAllComplete({ includeBody: true })).items;
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   for (const global of [{ json: true }, {}]) {
     for (const run of [
       () => harness.runCommand({ command: "linear sync", pmRoot: root, options: { team: "ENG", dryRun: true }, global }),
@@ -766,11 +790,7 @@ test("review class: every tag producer preserves literal SDK control words and d
   const savedAuthor = process.env.PM_AUTHOR;
   process.env.PM_AUTHOR = "fixture";
   t.after(() => { if (savedAuthor === undefined) delete process.env.PM_AUTHOR; else process.env.PM_AUTHOR = savedAuthor; });
-  const bin = await mkdtemp(join(tmpdir(), "linear-path-bin-"));
-  t.after(() => rm(bin, { recursive: true, force: true }));
-  await symlink(process.execPath, join(bin, "node"));
-  await symlink(join(import.meta.dirname, "../node_modules/.bin/pm"), join(bin, "pm"));
-  process.env.PATH = bin;
+  await exposeFixturePm(t, "linear-path-bin-");
   const provider = state.issue as LinearIssue;
   provider.cycle = null; provider.estimate = null; provider.customer = null;
   const settings = await readSettings(root);
@@ -827,7 +847,7 @@ async function applyOwnershipReference(root: string, plan: PreparedLinearImport)
 
 test("projection refuses every skipped writer instead of certifying an old provider image", async (t) => {
   const { root, pm, state, options } = await fixture(t);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   const base = (await previewLinearOwnership(options, root)).observation;
   (state.issue as LinearIssue).title = "Provider edit hidden by a peer lease";
   const before = (await pm.get(options.item, { depth: "deep" })).item;
@@ -848,7 +868,7 @@ test("projection refuses every skipped writer instead of certifying an old provi
 
 test("every simulated import route preserves dry-run receipts and durable source bytes", async (t) => {
   const { root, state, options } = await fixture(t);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   for (const mode of ["update", "empty", "filtered"] as const) {
     (state.issue as LinearIssue).title = "Simulated provider title";
     state.rawIssuesBody = mode === "empty" ? JSON.stringify({ data: { issues: { nodes: [], pageInfo: { hasNextPage: false } } } }) : undefined;

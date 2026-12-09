@@ -110,26 +110,25 @@ test("a pm-ops too old to export the launcher entry fails the install", posixOnl
   assert.match(result.stderr, /ERR_PACKAGE_PATH_NOT_EXPORTED/);
 });
 
-test("an incomplete pm-ops directory fails instead of reporting an omit-dev install", () => {
-  const directory = checkout("incomplete", "absent");
-  mkdirSync(join(directory, "node_modules", "pm-ops"), { recursive: true });
-  const result = prepare(directory, hostPath);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Cannot find module 'pm-ops\/merge-driver\/prepare'/);
-  assert.doesNotMatch(result.stderr, /skipping merge-driver install/);
-  assert.deepEqual(registeredDrivers(directory), []);
-});
-
-test("a dangling pm-ops link fails instead of reporting an omit-dev install", () => {
-  const directory = checkout("dangling", "absent");
-  mkdirSync(join(directory, "node_modules"));
-  symlinkSync(join(directory, "missing-pm-ops"), join(directory, "node_modules", "pm-ops"), "junction");
-  const result = prepare(directory, hostPath);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /Cannot find module 'pm-ops\/merge-driver\/prepare'/);
-  assert.doesNotMatch(result.stderr, /skipping merge-driver install/);
-  assert.deepEqual(registeredDrivers(directory), []);
-});
+for (const [title, directoryName, dangling] of [
+  ["an incomplete pm-ops directory fails instead of reporting an omit-dev install", "incomplete", false],
+  ["a dangling pm-ops link fails instead of reporting an omit-dev install", "dangling", true],
+] as const) {
+  test(title, () => {
+    const directory = checkout(directoryName, "absent");
+    const modules = join(directory, "node_modules");
+    const ops = join(modules, "pm-ops");
+    if (dangling) {
+      mkdirSync(modules);
+      symlinkSync(join(directory, "missing-pm-ops"), ops, "junction");
+    } else mkdirSync(ops, { recursive: true });
+    const result = prepare(directory, hostPath);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Cannot find module 'pm-ops\/merge-driver\/prepare'/);
+    assert.doesNotMatch(result.stderr, /skipping merge-driver install/);
+    assert.deepEqual(registeredDrivers(directory), []);
+  });
+}
 
 test("a looping lookup path preserves the original installer error", () => {
   const directory = checkout("lookup-loop", "absent");

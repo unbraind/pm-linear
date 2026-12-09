@@ -27,12 +27,14 @@
     "prepack": "npm run build",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck",
+    "lint": "node scripts/lint.ts",
+    "duplication": "node scripts/duplication-gate.ts",
     "docstring": "node scripts/docstring-gate.ts",
     "audit:prod": "node --input-type=module -e \"import { spawnSync } from 'node:child_process'; import { devNull } from 'node:os'; const env = { ...process.env, npm_config_userconfig: devNull, NPM_CONFIG_USERCONFIG: devNull }; for (const key of Object.keys(env)) if (key.toLowerCase() === 'npm_config_allow_scripts') delete env[key]; const win = process.platform === 'win32'; const r = spawnSync(win ? 'npm.cmd' : 'npm', ['audit', '--omit=dev', '--ignore-scripts'], { stdio: 'inherit', env, shell: win }); process.exit(r.status ?? 1);\"",
     "pack:dry-run": "npm pack --dry-run",
     "changelog:full": "pm-changelog --dependency-updates --pm-root .agents/pm --mode replace --output CHANGELOG.md --all-release-tags --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-linear/blob/main/.agents/pm --respect-item-release --pm-bin ./node_modules/.bin/pm --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --include-empty",
     "changelog:check": "npm run changelog:full -- --check --include-empty",
-    "release:check": "npm run typecheck && npm run build && npm run docstring && npm run coverage && npm run audit:prod && npm run pack:dry-run && npm run changelog:check && npm run verify:release-changelog-date && npm run verify:release-publish-attestation",
+    "release:check": "npm run typecheck && npm run lint && npm run duplication && npm run build && npm run docstring && npm run coverage && npm run audit:prod && npm run pack:dry-run && npm run changelog:check && npm run verify:release-changelog-date && npm run verify:release-publish-attestation",
     "verify:release-publish-attestation": "node scripts/verify-release-publish-attestation.ts",
     "prepublishOnly": "npm run release:check",
     "release:notes": "pm-changelog --dependency-updates --pm-root .agents/pm --stdout --since-previous-tag --until-release-tag --release-version-from-package --date-from-version --item-url-base https://github.com/unbraind/pm-linear/blob/main/.agents/pm --respect-item-release --pm-bin ./node_modules/.bin/pm --github-step-summary --pm-arg=--output-budget --pm-arg=unbounded --pm-arg=--output-limit --pm-arg=unbounded --include-empty",
@@ -40,6 +42,10 @@
     "merge:install": "pm merge install",
     "coverage": "npm run build && npm run build:test && node scripts/coverage-gate.ts",
     "verify:release-changelog-date": "node scripts/verify-release-changelog-date.ts"
+  },
+  "duplicationGate": {
+    "threshold": 0,
+    "minTokens": 50
   },
   "coverageGate": {
     "sources": [
@@ -59,8 +65,12 @@
     "@unbrained/pm-cli": ">=2026.10.24"
   },
   "devDependencies": {
+    "@babel/eslint-parser": "8.1.5",
+    "@babel/plugin-syntax-typescript": "8.1.5",
     "@types/node": "26.6.11",
     "@unbrained/pm-cli": "2026.11.24",
+    "eslint": "10.16.0",
+    "jscpd": "5.4.3",
     "pm-changelog": "2026.11.20",
     "pm-ops": "2026.11.22",
     "typescript": "7.0.2",

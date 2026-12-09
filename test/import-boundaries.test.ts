@@ -1,12 +1,18 @@
 /** Adversarial import boundaries use native SDK writes in plain trackers, with no SDK mocks. */
+import {
+  attachFixtureProvider,
+  isolatedTrackerEnv,
+  plainTracker,
+  readOnlyServer,
+  schemaPage,
+  completePage,
+} from "./support/linear-fixtures.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import http from "node:http";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { acquireLock, getHistoryPath, locateItem, PmClient, readHistoryEntries } from "@unbrained/pm-cli/sdk";
+import { acquireLock, getHistoryPath, locateItem, readHistoryEntries } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { buildItemPlan, importLinearAtomic, importLinearForwardOnly, LinearAtomicRefusal, parseProvenance, syncLinearIssues,
   type LinearIssue, type LinearImportReceipt, type PreparedLinearImport } from "../index.ts";
@@ -23,24 +29,15 @@ function prepared(issue: LinearIssue): PreparedLinearImport {
 }
 /** Plain tracker, local provider and restored environment; neither git nor pm is available on PATH. */
 async function fixture(t: TestContext) {
-  const root = await fs.mkdtemp(join(tmpdir(), "linear-boundaries-"));
-  const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" }); await pm.init("boundaries");
+  const { root, pm } = await plainTracker("linear-boundaries-", "boundaries");
   const wire = { issues: [provider("source")] };
-  const server = http.createServer((req, res) => {
-    let raw = ""; req.on("data", (chunk: Buffer) => { raw += chunk.toString(); }); req.on("end", () => {
-      const { query } = JSON.parse(raw) as { query: string }; assert.ok(!query.trimStart().startsWith("mutation"));
-      const pageInfo = { hasNextPage: false, endCursor: null };
-      const data = query.includes("LinearSchema") ? { teams: { nodes: [{ ...team, cyclesEnabled: false, triageEnabled: false, defaultIssueState: null,
-        states: { nodes: [{ id: "queue", name: "Queue", type: "unstarted" }, { id: "done", name: "Done", type: "completed" }], pageInfo } }] }, issueLabels: { nodes: [], pageInfo } }
-        : query.includes("viewer") ? { viewer: { id: "reader" } } : { issues: { nodes: wire.issues, pageInfo } };
-      res.writeHead(200, { "Content-Type": "application/json", Connection: "close" }); res.end(JSON.stringify({ data }));
-    });
+  const server = readOnlyServer((query) => {
+    const states = [{ id: "queue", name: "Queue", type: "unstarted" }, { id: "done", name: "Done", type: "completed" }];
+    const data = query.includes("LinearSchema") ? schemaPage(team, states)
+      : query.includes("viewer") ? { viewer: { id: "reader" } } : { issues: { nodes: wire.issues, pageInfo: completePage } };
+    return { data };
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done)); const address = server.address(); assert.ok(address && typeof address !== "string");
-  const changes = { PATH: root, GIT_CEILING_DIRECTORIES: tmpdir(), LINEAR_API_KEY: "synthetic-key", LINEAR_API_BASE_URL: `http://127.0.0.1:${address.port}/graphql` };
-  const saved = Object.fromEntries(Object.keys(changes).map((key) => [key, process.env[key]])); Object.assign(process.env, changes);
-  t.after(async () => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-    await new Promise<void>((done) => server.close(() => done())); await fs.rm(root, { recursive: true, force: true }); });
+  await attachFixtureProvider(t, server, isolatedTrackerEnv(root), () => fs.rm(root, { recursive: true, force: true }));
   const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
   /** Exercise actual registered handlers and host exit-code interpretation. */
   async function cli(route: string, options: Record<string, unknown>, json: boolean) {
@@ -48,6 +45,14 @@ async function fixture(t: TestContext) {
       : harness.runImporter({ importer: route, pmRoot: root, options, global: { json } });
   }
   return { root, pm, wire, cli };
+}
+
+/** Install a rename fault for the real SDK's ESM binding and restore it after the case. */
+function installRenameFault(replace: typeof fs.rename): () => void {
+  const original = fs.rename;
+  fs.rename = replace;
+  syncBuiltinESMExports();
+  return () => { fs.rename = original; syncBuiltinESMExports(); };
 }
 
 const routes = ["sdk", "prepared", "compatibility", "sync", "linear", "linear-sync"];
@@ -140,21 +145,21 @@ test("outcome class: failed, conflicted and partially saved rows exit nonzero on
       const output = await cli(route, { team: "ENG", skipPreflightNetwork: true, ...extra }, json);
       const receipt = output.result as LinearImportReceipt; assert.ok(receipt, JSON.stringify(output)); assert.equal(output.exitCode ?? 0, receipt.exit_code ?? 0); return receipt;
     }
-    const release = await acquireLock(root, id, 60, "peer"); issue.title = "Conflicted";
+    const release = await acquireLock(root, id, 60, "peer"); Object.assign(issue, { title: "Conflicted" });
     try { const receipt = await run(); assert.equal(receipt.exit_code, 1); assert.equal(receipt.success, false); assert.equal(receipt.importResults?.[0].code, "import_conflict"); }
     finally { await release(); }
     const located = await locateItem(root, id); assert.ok(located);
     // Fault only the live item's atomic rename. The real SDK writes fields and
     // history first; its second save (close) fails. Preview copies are unaffected.
     const rename = fs.rename; let faults = 0; let faultMode = "before";
-    fs.rename = async (from, to) => {
+    const restoreRename = installRenameFault(async (from, to) => {
       if (String(to) === located.itemPath && (faultMode === "before" || /status: closed/.test(await fs.readFile(from, "utf8")))) {
         faults++;
         if (faultMode === "after") await rename(from, to);
         throw Object.assign(new Error("Injected native IO failure"), { code: "EIO" });
       }
       return rename(from, to);
-    }; syncBuiltinESMExports();
+    });
     try {
       const failed = await run(); assert.equal(failed.exit_code, 1); assert.equal(failed.importResults?.[0].code, "import_failed");
       assert.equal(failed.unconfirmed, 0); assert.equal((await pm.get(id)).item.title, `[${issue.identifier}] Original`);
@@ -168,7 +173,7 @@ test("outcome class: failed, conflicted and partially saved rows exit nonzero on
       faultMode = "after";
       const reconciled = await run(); assert.equal(reconciled.exit_code ?? 0, 0); assert.equal(reconciled.unconfirmed, 0);
       assert.equal(reconciled.importResults?.[0].code, "import_reconciled"); assert.equal("imported" in reconciled ? reconciled.imported : reconciled.synced, 0);
-    } finally { fs.rename = rename; syncBuiltinESMExports(); }
+    } finally { restoreRename(); }
     const retry = await run(); assert.equal(retry.exit_code ?? 0, 0); assert.equal(retry.unconfirmed, 0); assert.equal((await pm.get(id)).item.status, "closed");
     const unchanged = await run(); assert.equal(unchanged.exit_code ?? 0, 0); assert.equal("imported" in unchanged ? unchanged.imported : unchanged.synced, 0);
     assert.equal(parseProvenance((await pm.get(id)).item.description)?.linear_id, issue.id);

@@ -1,10 +1,9 @@
+import { attachFixtureProvider, isolatedTrackerEnv, plainTracker, cursorProvider } from "./support/linear-fixtures.ts";
 import { testDepth } from "./support/depth.ts";
 /** Focused acquisition uses real SDK trackers, bounded HTTP reads and no Git executable. */
 import assert from "node:assert/strict";
-import http from "node:http";
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import test, { type TestContext } from "node:test";
 import { PmClient, locateItem, readLocatedItem, readSettings } from "@unbrained/pm-cli/sdk/runtime";
@@ -34,35 +33,14 @@ async function snapshot(root: string) {
 
 /** Local HTTP interception changes provider data only; every SDK read remains real. */
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "linear-closure-"));
-  const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" });
-  await pm.init("closure-fixture");
+  const { root, pm } = await plainTracker("linear-closure-", "closure-fixture");
   await pm.create({ id: "selected", title: "Selected", description: buildProvenance({ id: "a", identifier: "ENG-a" }), createMode: "progressive" });
   const state = { status: 200, raw: undefined as string | undefined,
     respond: async (id: string, _after: string | null): Promise<unknown> =>
       ({ data: { issue: issue(id, ({ a: ["b"], b: ["c"], c: ["d"] } as Record<string, string[]>)[id] ?? []) } }) };
-  const requests: Array<{ query: string; variables: { id: string; after: string | null } }> = [];
-  const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (chunk: Buffer) => { raw += chunk.toString(); });
-    req.on("end", async () => {
-      const request = JSON.parse(raw) as typeof requests[number];
-      requests.push(request);
-      res.writeHead(state.status, { "Content-Type": "application/json", Connection: "close" });
-      res.end(state.raw ?? JSON.stringify(await state.respond(request.variables.id, request.variables.after)));
-    });
-  });
-  await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
-  const address = server.address(); assert.ok(address && typeof address !== "string");
-  const vars = { LINEAR_API_KEY: "synthetic-key", LINEAR_API_BASE_URL: `http://127.0.0.1:${address.port}/graphql`,
-    PATH: root, GIT_CEILING_DIRECTORIES: tmpdir() };
-  const saved = Object.fromEntries(Object.keys(vars).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, vars);
-  t.after(async () => {
-    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-    await new Promise<void>((resolve) => { server.close(() => resolve()); });
-    await rm(root, { recursive: true, force: true });
-  });
+  const { requests, server } = cursorProvider(() => state.status, async ({ variables }) =>
+      state.raw ?? JSON.stringify(await state.respond(variables.id, variables.after)));
+  await attachFixtureProvider(t, server, isolatedTrackerEnv(root), () => rm(root, { recursive: true, force: true }));
   const options: LinearClosureOptions = { items: ["selected"] };
   return { root, pm, options, state, requests };
 }

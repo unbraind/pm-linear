@@ -33,7 +33,7 @@ import { resolve } from "node:path";
 
 import { auditPublishAttestation, report, verify } from "pm-ops/attestation";
 
-import { isMainInvocation } from "./main-invocation.ts";
+import { isMainInvocation } from "./script-launcher.ts";
 
 export { auditPublishAttestation, verify };
 

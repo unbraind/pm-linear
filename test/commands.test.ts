@@ -11,89 +11,39 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import {
+  assertReceiptFields,
+  commandError,
+  createWorkspaceItem,
+  managedWorkspace,
+  withLinearEnv,
+  workspaceDispatch,
+  makeHarnessGetter,
+  freshWorkspace,
+  itemCount,
+  issue,
+  issuesPage,
+  withEnv,
+  defaultSchemaResponse,
+  listen,
+  closeServer,
+  getPort,
+  onBody,
+} from "./support/linear-fixtures.ts";
 
 import {
-  createExtensionTestHarness,
-  type ExtensionTestHarness,
-} from "@unbrained/pm-cli/sdk/testing";
-
-import extension, {
   CommandError,
   EXIT_CODE,
   commandNeedsLinearAccess,
   importLinearForwardOnly,
   syncLinearIssues,
-  type LinearIssue,
+  type SyncOptions,
 } from "../index.ts";
-
-const PM_BIN = process.platform === "win32" ? "pm.cmd" : "pm";
-const PM_SPAWN_OPTS = { encoding: "utf-8" as const, shell: process.platform === "win32" };
-
-/** Create a fresh real pm workspace under tmpdir and return its root. */
-function freshWorkspace(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-linear-cmd-"));
-  const init = spawnSync(PM_BIN, ["--path", root, "init", "test"], PM_SPAWN_OPTS);
-  assert.strictEqual(init.status, 0, `pm init failed: ${init.error?.message ?? init.stderr}`);
-  return root;
-}
-
-/** Count items in a real pm workspace via `pm list-all --json`. */
-function itemCount(root: string): number {
-  const result = spawnSync(
-    PM_BIN,
-    ["--path", root, "list-all", "--json", "--full", "--limit", "100"],
-    PM_SPAWN_OPTS,
-  );
-  assert.strictEqual(result.status, 0, `pm list-all failed: ${result.stderr}`);
-  const parsed = JSON.parse(result.stdout) as { items?: unknown[] };
-  return parsed.items?.length ?? 0;
-}
-
-/** A scoped environment block: set env vars, run, then restore the originals. */
-function withEnv(
-  vars: Record<string, string | undefined>,
-  fn: () => Promise<void>,
-): Promise<void> {
-  const saved: Record<string, string | undefined> = {};
-  for (const key of Object.keys(vars)) {
-    saved[key] = process.env[key];
-    if (vars[key] === undefined) delete process.env[key];
-    else process.env[key] = vars[key];
-  }
-  return fn().finally(() => {
-    for (const key of Object.keys(saved)) {
-      if (saved[key] === undefined) delete process.env[key];
-      else process.env[key] = saved[key];
-    }
-  });
-}
-
-/** Build a Linear issue node in the shape the issues query selects. */
-function issue(identifier: string, overrides: Partial<LinearIssue> = {}): LinearIssue {
-  return {
-    id: `uuid-${identifier.toLowerCase()}`,
-    identifier,
-    title: `Title ${identifier}`,
-    description: `Body ${identifier}`,
-    priority: 2,
-    estimate: null,
-    state: { name: "In Progress", type: "started" },
-    labels: { nodes: [{ name: "bug" }] },
-    assignee: null,
-    dueDate: null,
-    cycle: null,
-    project: null,
-    customer: null,
-    url: `https://linear.app/issue/${identifier}`,
-    ...overrides,
-  };
-}
 
 /** Build a minimal PreparedLinearImport entry for the atomic SDK seams. */
 function preparedEntry(identifier: string): { identifier: string; linearId: string; title: string; status: string; priority: number; description: string; body: string; tags: string[] } {
@@ -108,12 +58,7 @@ function preparedEntry(identifier: string): { identifier: string; linearId: stri
     tags: ["bug"],
   };
 }
-/** Wrap an issues-node array in the GraphQL `data.issues` connection envelope. */
-function issuesPage(nodes: LinearIssue[]): string {
-  return JSON.stringify({
-    data: { issues: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } },
-  });
-}
+
 
 interface LinearServer {
   readonly url: string;
@@ -124,44 +69,31 @@ interface LinearServer {
 async function issuesServer(count = 2): Promise<LinearServer> {
   const nodes = count === 1 ? [issue("ENG-1")] : [issue("ENG-1"), issue("ENG-2")];
   const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (chunk: Buffer) => { raw += chunk.toString(); });
-    req.on("end", () => {
+    onBody(req, (raw) => {
       const request = JSON.parse(raw) as { query: string; variables: { key: string } };
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(request.query.includes("query LinearSchema") ? JSON.stringify({ data: {
-        teams: { nodes: [{ id: "team", key: request.variables.key,
-          cyclesEnabled: false, triageEnabled: false, issueEstimationType: "notUsed", defaultIssueState: null,
-          states: { nodes: [{ id: "todo", name: "Todo", type: "unstarted" }], pageInfo: { hasNextPage: false, endCursor: null } },
-        }] }, issueLabels: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } },
-      } }) : issuesPage(nodes));
+      res.end(request.query.includes("query LinearSchema") ? defaultSchemaResponse(request.variables.key) : issuesPage(nodes));
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.removeListener("error", reject);
-      resolve();
-    });
-  });
-  const addr = server.address();
-  if (addr === null || typeof addr === "string") throw new Error("server not listening");
+  await listen(server);
+  const port = getPort(server);
   return {
-    url: "http://127.0.0.1:" + addr.port,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    url: "http://127.0.0.1:" + port,
+    close: () => closeServer(server),
   };
 }
 
-let cmdHarness: ExtensionTestHarness | undefined;
-async function getHarness(): Promise<ExtensionTestHarness> {
-  if (!cmdHarness) {
-    cmdHarness = await createExtensionTestHarness(extension, {
-      name: "pm-linear",
-      capabilities: ["commands", "schema", "importers", "preflight"],
-    });
-    assert.deepEqual(cmdHarness.activation.failed, [], "activation must not fail");
-  }
-  return cmdHarness;
+const getHarness = makeHarnessGetter();
+
+/** Bind command-case dispatch to a real tracker and arrange teardown. */
+async function commandWorkspace(t: TestContext, server?: LinearServer) {
+  const root = managedWorkspace(t, "pm-linear-cmd-", server);
+  return { root, dispatch: workspaceDispatch(await getHarness(), root) };
+}
+
+/** Exercise the forward-only coordinator against the usual test team. */
+async function forwardSync(root: string, extra: Partial<SyncOptions>, deps: Parameters<typeof syncLinearIssues>[2]) {
+  return syncLinearIssues({ team: "ENG", limit: 100, atomic: true, forwardOnly: true, ...extra }, root, deps);
 }
 
 // ---------------------------------------------------------------------------
@@ -194,168 +126,118 @@ test("syncLinearIssues without LINEAR_API_KEY or a fetch seam throws USAGE", asy
   });
 });
 
-test("syncLinearIssues reaches the https request branch for an https endpoint", async () => {
+test("syncLinearIssues reaches the https request branch for an https endpoint", async (t) => {
   // No server: an https request to a dead port fails fast with a connection
   // error, exercising the https.request branch (useTls true) end to end.
-  const root = freshWorkspace();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: "https://127.0.0.1:1/graphql" },
-      async () => {
-        await assert.rejects(
-          () => syncLinearIssues({ team: "ENG", limit: 10 }, root),
-          (err: unknown) => {
-            assert.ok(err instanceof CommandError);
-            assert.match((err as Error).message, /schema_unavailable/);
-            return true;
-          },
-        );
-      },
-    );
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  const root = managedWorkspace(t, "pm-linear-cmd-");
+  await withEnv(
+    { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: "https://127.0.0.1:1/graphql" },
+    async () => {
+      await assert.rejects(
+        () => syncLinearIssues({ team: "ENG", limit: 10 }, root),
+        (err: unknown) => {
+          assert.ok(err instanceof CommandError);
+          assert.match((err as Error).message, /schema_unavailable/);
+          return true;
+        },
+      );
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
 // syncLinearIssues atomic path: dry-run, all-skipped, recovered, cycle filter
 // ---------------------------------------------------------------------------
 
-test("syncLinearIssues --atomic --dry-run reports a plan without committing", async () => {
-  const root = freshWorkspace();
-  try {
-    await withEnv({ LINEAR_API_KEY: "lin_test" }, async () => {
-      const result = await syncLinearIssues(
-        { team: "ENG", limit: 100, atomic: true, forwardOnly: true, dryRun: true },
-        root,
-        { fetchIssues: async () => [issue("ENG-1")] },
-      );
-      assert.equal(result.atomic, false);
-      assert.equal(result.dryRun, true);
-      assert.equal(result.created, 1);
-      assert.equal(result.updated, 0);
-      assert.equal(itemCount(root), 0, "dry-run writes nothing");
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+test("syncLinearIssues --atomic --dry-run reports a plan without committing", async (t) => {
+  const root = managedWorkspace(t, "pm-linear-cmd-");
+  await withEnv({ LINEAR_API_KEY: "lin_test" }, async () => {
+    const result = await forwardSync(root, { dryRun: true },
+      { fetchIssues: async () => [issue("ENG-1")] },
+    );
+    assert.equal(result.atomic, false);
+    assert.equal(result.dryRun, true);
+    assert.equal(result.created, 1);
+    assert.equal(result.updated, 0);
+    assert.equal(itemCount(root), 0, "dry-run writes nothing");
+  });
 });
 
-test("syncLinearIssues --atomic returns a zero result when every issue is filtered out", async () => {
-  const root = freshWorkspace();
-  try {
-    await withEnv({ LINEAR_API_KEY: "lin_test" }, async () => {
-      const result = await syncLinearIssues(
-        { team: "ENG", limit: 100, atomic: true, forwardOnly: true, stateFilter: "Nonexistent" },
-        root,
-        { fetchIssues: async () => [issue("ENG-1", { state: { name: "In Progress", type: "started" } })] },
-      );
-      assert.equal(result.atomic, false);
-      assert.equal(result.synced, 0);
-      assert.equal(result.skipped, 1);
-      assert.equal(itemCount(root), 0);
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+test("syncLinearIssues --atomic returns a zero result when every issue is filtered out", async (t) => {
+  const root = managedWorkspace(t, "pm-linear-cmd-");
+  await withEnv({ LINEAR_API_KEY: "lin_test" }, async () => {
+    const result = await forwardSync(root, { stateFilter: "Nonexistent" },
+      { fetchIssues: async () => [issue("ENG-1", { state: { name: "In Progress", type: "started" } })] },
+    );
+    assert.equal(result.atomic, false);
+    assert.equal(result.synced, 0);
+    assert.equal(result.skipped, 1);
+    assert.equal(itemCount(root), 0);
+  });
 });
 
-test("syncLinearIssues --atomic skips issues dropped by the --cycle backstop", async () => {
-  const root = freshWorkspace();
-  try {
-    await withEnv({ LINEAR_API_KEY: "lin_test" }, async () => {
-      const result = await syncLinearIssues(
-        { team: "ENG", limit: 100, atomic: true, forwardOnly: true, cycleFilter: "Sprint" },
-        root,
-        {
-          fetchIssues: async () => [
-            issue("ENG-1", { cycle: { name: "Sprint 7" } }),
-            issue("ENG-2", { cycle: null }),
-          ],
-          commitAtomic: async () => ({
-            transactionId: "t1",
-            recovered: false,
-            imported: 1,
-            updated: 0,
-            itemIds: new Map([["ENG-1", "pm-1"]]),
-          }),
-        },
-      );
-      assert.equal(result.synced, 1);
-      assert.equal(result.skipped, 1);
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+test("syncLinearIssues --atomic skips issues dropped by the --cycle backstop", async (t) => {
+  const root = managedWorkspace(t, "pm-linear-cmd-");
+  await withEnv({ LINEAR_API_KEY: "lin_test" }, async () => {
+    const result = await forwardSync(root, { cycleFilter: "Sprint" },
+      {
+        fetchIssues: async () => [
+          issue("ENG-1", { cycle: { name: "Sprint 7" } }),
+          issue("ENG-2", { cycle: null }),
+        ],
+        commitAtomic: async () => ({
+          transactionId: "t1",
+          recovered: false,
+          imported: 1,
+          updated: 0,
+          itemIds: new Map([["ENG-1", "pm-1"]]),
+        }),
+      },
+    );
+    assert.equal(result.synced, 1);
+    assert.equal(result.skipped, 1);
+  });
 });
 
-test("syncLinearIssues compatibility flag reports fresh forward results instead of journal recovery", async () => {
-  const root = freshWorkspace();
-  try {
-    let invoked = false;
-    const dependencies = { fetchIssues: async () => [issue("ENG-1")], commitAtomic: async () => { invoked = true; throw new Error("obsolete seam"); } };
-    const first = await syncLinearIssues({ team: "ENG", limit: 100, atomic: true, forwardOnly: true }, root, dependencies);
-    assert.equal(first.atomic, false); assert.equal(first.importMode, "forward-only"); assert.equal(first.created, 1);
-    const replay = await syncLinearIssues({ team: "ENG", limit: 100, atomic: true, forwardOnly: true }, root, dependencies);
-    assert.equal(replay.synced, 0); assert.equal(replay.skipped, 0); assert.equal(replay.importResults?.[0].action, "unchanged"); assert.equal(invoked, false);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+test("syncLinearIssues compatibility flag reports fresh forward results instead of journal recovery", async (t) => {
+  const root = managedWorkspace(t, "pm-linear-cmd-");
+  let invoked = false;
+  const dependencies = { fetchIssues: async () => [issue("ENG-1")], commitAtomic: async () => { invoked = true; throw new Error("obsolete seam"); } };
+  const first = await syncLinearIssues({ team: "ENG", limit: 100, atomic: true, forwardOnly: true }, root, dependencies);
+  assert.equal(first.atomic, false); assert.equal(first.importMode, "forward-only"); assert.equal(first.created, 1);
+  const replay = await syncLinearIssues({ team: "ENG", limit: 100, atomic: true, forwardOnly: true }, root, dependencies);
+  assert.equal(replay.synced, 0); assert.equal(replay.skipped, 0); assert.equal(replay.importResults?.[0].action, "unchanged"); assert.equal(invoked, false);
 });
 
-test("syncLinearIssues legacy create/update failures skip the issue and continue", async () => {
+test("syncLinearIssues legacy create/update failures skip the issue and continue", async (t) => {
   // A status-map mapping to an invalid pm status makes `pm create`/`pm update`
   // exit non-zero, exercising the per-issue spawn-failure skip branch.
-  const root = freshWorkspace();
-  try {
-    await withEnv({ LINEAR_API_KEY: "lin_test" }, async () => {
-      const result = await syncLinearIssues(
-        {
-          team: "ENG",
-          limit: 100,
-          statusMap: { "In Progress": "NOSUCHSTATUS_XYZ" },
-        },
-        root,
-        { fetchIssues: async () => [issue("ENG-1", { state: { name: "In Progress", type: "started" } })] },
-      );
-      assert.equal(result.created, 0, "the invalid-status create failed and was skipped");
+  const root = managedWorkspace(t, "pm-linear-cmd-");
+  const opts = { team: "ENG", limit: 100, statusMap: { "In Progress": "NOSUCHSTATUS_XYZ" } };
+  const fetchIssues = async () => [issue("ENG-1", { state: { name: "In Progress", type: "started" } })];
+  await withEnv({ LINEAR_API_KEY: "lin_test" }, async () => {
+    for (const count of ["created", "updated"] as const) {
+      if (count === "updated") await syncLinearIssues({ team: "ENG", limit: 100 }, root, { fetchIssues });
+      const result = await syncLinearIssues(opts, root, { fetchIssues });
+      assert.equal(result[count], 0, `the invalid-status ${count} operation failed and was skipped`);
       assert.equal(result.skipped, 1);
-    });
-    // Update failure: import one item first, then re-sync with the bad status.
-    await withEnv({ LINEAR_API_KEY: "lin_test" }, async () => {
-      await syncLinearIssues({ team: "ENG", limit: 100 }, root, {
-        fetchIssues: async () => [issue("ENG-1")],
-      });
-      const result = await syncLinearIssues(
-        {
-          team: "ENG",
-          limit: 100,
-          statusMap: { "In Progress": "NOSUCHSTATUS_XYZ" },
-        },
-        root,
-        { fetchIssues: async () => [issue("ENG-1", { state: { name: "In Progress", type: "started" } })] },
-      );
-      assert.equal(result.updated, 0, "the invalid-status update failed and was skipped");
-      assert.equal(result.skipped, 1);
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
 // importLinearForwardOnly defensive SDK branches
 // ---------------------------------------------------------------------------
 
-test("importLinearForwardOnly ignores obsolete rollback seams and returns exact forward results", async () => {
-  const root = freshWorkspace();
-  try {
-    let invoked = false;
-    const result = await importLinearForwardOnly(root, "ENG", [preparedEntry("ENG-1")], {
-      commitItemMutations: async () => { invoked = true; throw new Error("obsolete rollback"); },
-    });
-    assert.equal(invoked, false); assert.equal(result.created, 1); assert.equal(result.recovered, false);
-    assert.equal(result.importMode, "forward-only"); assert.equal(result.importResults?.[0].action, "created");
-    assert.equal(itemCount(root), 1);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+test("importLinearForwardOnly ignores obsolete rollback seams and returns exact forward results", async (t) => {
+  const root = managedWorkspace(t, "pm-linear-cmd-");
+  let invoked = false;
+  const result = await importLinearForwardOnly(root, "ENG", [preparedEntry("ENG-1")], {
+    commitItemMutations: async () => { invoked = true; throw new Error("obsolete rollback"); },
+  });
+  assert.equal(invoked, false); assert.equal(result.created, 1); assert.equal(result.recovered, false);
+  assert.equal(result.importMode, "forward-only"); assert.equal(result.importResults?.[0].action, "created");
+  assert.equal(itemCount(root), 1);
 });
 
 test("readPmItems surfaces a missing tracker as a CommandError (export preview)", async () => {
@@ -376,12 +258,12 @@ test("readPmItems surfaces a missing tracker as a CommandError (export preview)"
 });
 
 test("readPmItems reads in-process when pm is not on PATH", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
+  const root = freshWorkspace("pm-linear-cmd-");
+  const dispatch = workspaceDispatch(await getHarness(), root);
   const savedPath = process.env["PATH"];
   try {
     delete process.env["PATH"];
-    const { result } = await harness.runExporter({ exporter: "linear", options: {}, pmRoot: root });
+    const { result } = await dispatch.exporter({});
     assert.equal((result as { exported: number }).exported, 0);
   } finally {
     process.env["PATH"] = savedPath;
@@ -415,591 +297,206 @@ test("buildImportDryRunPlan refuses an uncertified local matching count", async 
 // linear sync command handler
 // ---------------------------------------------------------------------------
 
-test("linear sync without a team throws USAGE", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
+for (const [route, message] of [
+  ["linear sync", /Missing Linear team/],
+  ["linear import", /Missing Linear team/],
+  ["linear-sync import", /linear-sync importer requires a 'team' option/],
+] as const) {
+  test(`${route} without a team throws USAGE`, async (t) => {
+    const { dispatch } = await commandWorkspace(t);
     await withEnv({ LINEAR_DEFAULT_TEAM: undefined }, async () => {
-      await assert.rejects(
-        () => harness.runCommand({ command: "linear sync", options: {}, pmRoot: root, global: { json: true } }),
-        (err: unknown) => {
-          assert.ok(err instanceof CommandError);
-          assert.match((err as Error).message, /Missing Linear team/);
-          return true;
-        },
-      );
+      await assert.rejects(() => callImportRoute(dispatch, route, {}, true), commandError(message));
     });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  });
+}
+
+test("linear sync --dry-run prints the human preview and the project-map boolean option", async (t) => {
+  const { root, dispatch } = await commandWorkspace(t);
+  const { result } = await dispatch.command("linear sync", { team: "ENG", "dry-run": true, "project-map": true });
+  const plan = result as { dryRun: boolean; projectMap: { enabled: boolean; passthrough: boolean } };
+  assert.equal(plan.dryRun, true);
+  assert.equal(plan.projectMap.enabled, true, "bare --project-map boolean enables passthrough");
+  assert.equal(plan.projectMap.passthrough, true);
 });
 
-test("linear sync --dry-run prints the human preview and the project-map boolean option", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    const { result } = await harness.runCommand({
-      command: "linear sync",
-      options: { team: "ENG", "dry-run": true, "project-map": true },
-      pmRoot: root,
-    });
-    const plan = result as { dryRun: boolean; projectMap: { enabled: boolean; passthrough: boolean } };
-    assert.equal(plan.dryRun, true);
-    assert.equal(plan.projectMap.enabled, true, "bare --project-map boolean enables passthrough");
-    assert.equal(plan.projectMap.passthrough, true);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear sync --dry-run with an env team logs the default-team message", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
+for (const withMaps of [false, true]) {
+  const title = withMaps ? "linear sync --dry-run prints the full human preview with maps (non-json, env team)"
+    : "linear sync --dry-run with an env team logs the default-team message";
+  test(title, async (t) => {
+    const { dispatch } = await commandWorkspace(t);
+    const maps = withMaps ? { "project-map": true, "status-map": "In Progress=blocked", map: "identifier=ignore" } : {};
     await withEnv({ LINEAR_DEFAULT_TEAM: "ENG" }, async () => {
-      const { result } = await harness.runCommand({
-        command: "linear sync",
-        options: { "dry-run": true },
-        pmRoot: root,
-      });
-      const plan = result as { dryRun: boolean; teamSource: string };
+      const { result } = await dispatch.command("linear sync", { "dry-run": true, ...maps }, withMaps ? false : undefined);
+      const plan = result as { dryRun: boolean; teamSource: string; projectMap: { passthrough: boolean } };
       assert.equal(plan.dryRun, true);
       assert.equal(plan.teamSource, "env");
+      if (withMaps) assert.equal(plan.projectMap.passthrough, true);
     });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
+  });
+}
 
-test("linear sync writes items through the real fetch and prints a summary (env team)", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url, LINEAR_DEFAULT_TEAM: "eng" },
-      async () => {
-        const { result } = await harness_runCommand_json(await getHarness(), {
-          command: "linear sync",
-          options: {},
-          pmRoot: root,
-        });
-        const r = result as { synced: number; created: number; teamSource: string; team: string };
-        assert.equal(r.synced, 2);
-        assert.equal(r.created, 2);
-        assert.equal(r.teamSource, "env");
-        assert.equal(r.team, "ENG");
-      },
-    );
-    assert.equal(itemCount(root), 2);
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
 
-test("linear sync reports skipped issues in the summary (state filter)", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness_runCommand_json(await getHarness(), {
-          command: "linear sync",
-          options: { team: "ENG", state: "Nonexistent" },
-          pmRoot: root,
-        });
-        const r = result as { synced: number; skipped: number };
-        assert.equal(r.synced, 0);
-        assert.equal(r.skipped, 2);
-      },
-    );
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
+const atomicImport = { team: "ENG", atomic: true, forwardOnly: true };
+const forwardReceipt = { atomic: false, importMode: "forward-only" };
 
-test("linear sync --atomic commits through the real SDK and returns the atomic result", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness_runCommand_json(await getHarness(), {
-          command: "linear sync",
-          options: { team: "ENG", atomic: true, forwardOnly: true },
-          pmRoot: root,
-        });
-        const r = result as { atomic: boolean; synced: number; transactionId: string };
-        assert.equal(r.atomic, false);
-        assert.equal(r.synced, 2);
-        assert.equal((r as unknown as { importMode: string }).importMode, "forward-only");
-      },
-    );
-    assert.equal(itemCount(root), 2, "atomic commit wrote the items");
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
+for (const [title, route, options, json, expected, stored, envTeam, providerCount] of [
+  ["linear sync writes items through the real fetch and prints a summary (env team)", "linear sync", {}, true, { synced: 2, created: 2, teamSource: "env", team: "ENG" }, 2, "eng"],
+  ["linear sync reports skipped issues in the summary (state filter)", "linear sync", { team: "ENG", state: "Nonexistent" }, true, { synced: 0, skipped: 2 }],
+  ["linear sync --atomic commits through the real SDK and returns the atomic result", "linear sync", atomicImport, true, { synced: 2, ...forwardReceipt }, 2],
+  ["linear import writes items through the real fetch", "linear import", { team: "ENG" }, true, { imported: 2, created: 2 }, 2],
+  ["linear import non-json reports skipped issues in its human summary", "linear import", { team: "ENG", state: "never-matches" }, false, { imported: 0, skipped: 2 }],
+  ["linear sync human summary uses singular issue grammar", "linear sync", { team: "ENG" }, false, { synced: 1 }, undefined, undefined, 1],
+  ["linear import --atomic commits through the real SDK", "linear import", atomicImport, true, { imported: 2, ...forwardReceipt }, 2],
+  ["linear-sync import writes items through the real fetch", "linear-sync import", { team: "ENG" }, true, { synced: 2, created: 2 }, 2],
+  ["linear-sync import --atomic commits through the real SDK", "linear-sync import", atomicImport, true, { synced: 2, ...forwardReceipt }, 2],
+  ["linear sync writes items non-json with an env team and logs the default-team message", "linear sync", {}, false, { synced: 2, teamSource: "env" }, 2, "eng"],
+  ["linear import writes items non-json with an env team and logs the default-team message", "linear import", {}, false, { imported: 2, teamSource: "env" }, 2, "eng"],
+  ["linear-sync import non-json with an env team logs the default-team message", "linear-sync import", {}, false, { synced: 2, teamSource: "env" }, 2, "eng"],
+] as const) {
+  test(title, async (t) => {
+    const server = await issuesServer(providerCount);
+    const { root, dispatch } = await commandWorkspace(t, server);
+    const extra = envTeam ? { LINEAR_DEFAULT_TEAM: envTeam } : {};
+    await withLinearEnv(server.url, async () => {
+      const { result } = await callImportRoute(dispatch, route, options, json);
+      assertReceiptFields(result, expected);
+    }, extra);
+    if (stored !== undefined) assert.equal(itemCount(root), stored);
+  });
+}
 
-// ---------------------------------------------------------------------------
-// linear import importer handler
-// ---------------------------------------------------------------------------
 
-test("linear import without a team throws USAGE", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    await withEnv({ LINEAR_DEFAULT_TEAM: undefined }, async () => {
-      await assert.rejects(
-        () => harness.runImporter({ importer: "linear", options: {}, pmRoot: root, global: { json: true } }),
-        (err: unknown) => {
-          assert.ok(err instanceof CommandError);
-          assert.match((err as Error).message, /Missing Linear team/);
-          return true;
-        },
-      );
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear import --dry-run returns the offline plan", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    const { result } = await harness.runImporter({
-      importer: "linear",
-      options: { team: "ENG", "dry-run": true },
-      pmRoot: root,
-      global: { json: true },
-    });
-    const r = result as { imported: number; dryRun: boolean };
-    assert.equal(r.dryRun, true);
-    assert.equal(r.imported, 0);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear import writes items through the real fetch", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  const harness = await getHarness();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness.runImporter({
-          importer: "linear",
-          options: { team: "ENG" },
-          pmRoot: root,
-          global: { json: true },
-        });
-        const r = result as { imported: number; created: number };
-        assert.equal(r.imported, 2);
-        assert.equal(r.created, 2);
-      },
-    );
-    assert.equal(itemCount(root), 2);
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear import non-json reports skipped issues in its human summary", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  const harness = await getHarness();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness.runImporter({
-          importer: "linear",
-          options: { team: "ENG", state: "never-matches" },
-          pmRoot: root,
-          global: { json: false },
-        });
-        const r = result as { imported: number; skipped: number };
-        assert.equal(r.imported, 0);
-        assert.equal(r.skipped, 2);
-      },
-    );
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear sync human summary uses singular issue grammar", async () => {
-  const server = await issuesServer(1);
-  const root = freshWorkspace();
-  const harness = await getHarness();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness.runCommand({
-          command: "linear sync",
-          options: { team: "ENG" },
-          pmRoot: root,
-          global: { json: false },
-        });
-        assert.equal((result as { synced: number }).synced, 1);
-      },
-    );
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear import --atomic commits through the real SDK", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  const harness = await getHarness();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness.runImporter({
-          importer: "linear",
-          options: { team: "ENG", atomic: true, forwardOnly: true },
-          pmRoot: root,
-          global: { json: true },
-        });
-        const r = result as { atomic: boolean; imported: number; transactionId: string };
-        assert.equal(r.atomic, false);
-        assert.equal(r.imported, 2);
-        assert.equal((r as unknown as { importMode: string }).importMode, "forward-only");
-      },
-    );
-    assert.equal(itemCount(root), 2);
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+test("linear import --dry-run returns the offline plan", async (t) => {
+  const { root, dispatch } = await commandWorkspace(t);
+  const { result } = await dispatch.importer("linear", { team: "ENG", "dry-run": true }, true);
+  const r = result as { imported: number; dryRun: boolean };
+  assert.equal(r.dryRun, true);
+  assert.equal(r.imported, 0);
 });
 
 // ---------------------------------------------------------------------------
 // linear validate command handler (non-json + check-network)
 // ---------------------------------------------------------------------------
 
-test("linear validate --check-network prints the human reachability line", async () => {
-  const server = await viewerServer();
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness.runCommand({
-          command: "linear validate",
-          options: { "check-network": true },
-          pmRoot: root,
-        });
-        const diag = result as { networkChecked: boolean; networkOk: boolean };
-        assert.equal(diag.networkChecked, true);
-        assert.equal(diag.networkOk, true);
-      },
-    );
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
+for (const json of [undefined, false]) {
+  const suffix = json === false ? " (non-json)" : "";
+  test("linear validate --check-network prints the human reachability line" + suffix, async (t) => {
+    const server = await viewerServer();
+    const { dispatch } = await commandWorkspace(t, server);
+    await withLinearEnv(server.url, async () => {
+      const { result } = await dispatch.command("linear validate", { "check-network": true }, json);
+      assertReceiptFields(result, { networkChecked: true, networkOk: true });
+    });
+  });
+}
 
 // ---------------------------------------------------------------------------
 // linear export handler: preview, dry-run, push guards, update failure
 // ---------------------------------------------------------------------------
 
-test("linear export default preview returns the printable payloads (json)", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    const add = spawnSync(
-      PM_BIN,
-      ["--path", root, "create", "--title", "Preview me", "--status", "open", "--priority", "1", "--description", "fresh"],
-      PM_SPAWN_OPTS,
-    );
-    assert.strictEqual(add.status, 0, `pm create failed: ${add.stderr}`);
-    const { result } = await harness.runExporter({
-      exporter: "linear",
-      options: { team: "ENG" },
-      pmRoot: root,
-      global: { json: true },
-    });
-    const r = result as { exported: number; pushed: boolean; wouldCreate: number; payloads: Array<{ action: string; title: string }> };
-    assert.equal(r.pushed, false);
+test("linear export default preview returns the printable payloads (json)", async (t) => {
+  const { root, dispatch } = await commandWorkspace(t);
+  createWorkspaceItem(root, "Preview me", ["--status", "open", "--priority", "1", "--description", "fresh"]);
+  const { result } = await dispatch.exporter({ team: "ENG" }, true);
+  const r = result as { exported: number; pushed: boolean; wouldCreate: number; payloads: Array<{ action: string; title: string }> };
+  assert.equal(r.pushed, false);
+  assert.equal(r.exported, 1);
+  assert.equal(r.wouldCreate, 1);
+  assert.equal(r.payloads[0].action, "create");
+  assert.equal(r.payloads[0].title, "Preview me");
+});
+
+test("linear export default preview without a team warns about create placeholders (non-json)", async (t) => {
+  const { root, dispatch } = await commandWorkspace(t);
+  createWorkspaceItem(root, "No team", ["--status", "open", "--priority", "1", "--description", "fresh"]);
+  await withEnv({ LINEAR_DEFAULT_TEAM: undefined }, async () => {
+    const { result } = await dispatch.exporter({});
+    const r = result as { exported: number; wouldCreate: number };
     assert.equal(r.exported, 1);
     assert.equal(r.wouldCreate, 1);
-    assert.equal(r.payloads[0].action, "create");
-    assert.equal(r.payloads[0].title, "Preview me");
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
-test("linear export default preview without a team warns about create placeholders (non-json)", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    const add = spawnSync(
-      PM_BIN,
-      ["--path", root, "create", "--title", "No team", "--status", "open", "--priority", "1", "--description", "fresh"],
-      PM_SPAWN_OPTS,
-    );
-    assert.strictEqual(add.status, 0, `pm create failed: ${add.stderr}`);
-    await withEnv({ LINEAR_DEFAULT_TEAM: undefined }, async () => {
-      const { result } = await harness.runExporter({
-        exporter: "linear",
-        options: {},
-        pmRoot: root,
-      });
-      const r = result as { exported: number; wouldCreate: number };
-      assert.equal(r.exported, 1);
-      assert.equal(r.wouldCreate, 1);
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+test("linear export --dry-run prints the would-be mutations (non-json)", async (t) => {
+  const { root, dispatch } = await commandWorkspace(t);
+  createWorkspaceItem(root, "Dry run", ["--status", "open", "--priority", "1", "--description", "fresh"]);
+  const { result } = await dispatch.exporter({ "dry-run": true, team: "ENG" });
+  const r = result as { dryRun: boolean; pushed: boolean; wouldCreate: number; mutations: unknown[] };
+  assert.equal(r.dryRun, true);
+  assert.equal(r.pushed, false);
+  assert.equal(r.wouldCreate, 1);
+  assert.equal(r.mutations.length, 1);
 });
 
-test("linear export --dry-run prints the would-be mutations (non-json)", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    const add = spawnSync(
-      PM_BIN,
-      ["--path", root, "create", "--title", "Dry run", "--status", "open", "--priority", "1", "--description", "fresh"],
-      PM_SPAWN_OPTS,
-    );
-    assert.strictEqual(add.status, 0, `pm create failed: ${add.stderr}`);
-    const { result } = await harness.runExporter({
-      exporter: "linear",
-      options: { "dry-run": true, team: "ENG" },
-      pmRoot: root,
-    });
-    const r = result as { dryRun: boolean; pushed: boolean; wouldCreate: number; mutations: unknown[] };
+test("linear export --dry-run without a team warns about create placeholders", async (t) => {
+  const { root, dispatch } = await commandWorkspace(t);
+  createWorkspaceItem(root, "Dry no team", ["--status", "open", "--priority", "1", "--description", "fresh"]);
+  await withEnv({ LINEAR_DEFAULT_TEAM: undefined }, async () => {
+    const { result } = await dispatch.exporter({ "dry-run": true });
+    const r = result as { dryRun: boolean; wouldCreate: number };
     assert.equal(r.dryRun, true);
-    assert.equal(r.pushed, false);
     assert.equal(r.wouldCreate, 1);
-    assert.equal(r.mutations.length, 1);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
-test("linear export --dry-run without a team warns about create placeholders", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    const add = spawnSync(
-      PM_BIN,
-      ["--path", root, "create", "--title", "Dry no team", "--status", "open", "--priority", "1", "--description", "fresh"],
-      PM_SPAWN_OPTS,
-    );
-    assert.strictEqual(add.status, 0, `pm create failed: ${add.stderr}`);
-    await withEnv({ LINEAR_DEFAULT_TEAM: undefined }, async () => {
-      const { result } = await harness.runExporter({
-        exporter: "linear",
-        options: { "dry-run": true },
-        pmRoot: root,
-      });
-      const r = result as { dryRun: boolean; wouldCreate: number };
-      assert.equal(r.dryRun, true);
-      assert.equal(r.wouldCreate, 1);
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear export --push without LINEAR_API_KEY throws USAGE", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    await withEnv({ LINEAR_API_KEY: undefined }, async () => {
-      await assert.rejects(
-        () => harness.runExporter({ exporter: "linear", options: { push: true, team: "ENG" }, pmRoot: root }),
-        (err: unknown) => {
-          assert.ok(err instanceof CommandError);
-          assert.match((err as Error).message, /--push requires LINEAR_API_KEY/);
-          return true;
-        },
-      );
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear export --push with a key but no team throws USAGE", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    await withEnv({ LINEAR_API_KEY: "lin_test", LINEAR_DEFAULT_TEAM: undefined }, async () => {
-      await assert.rejects(
-        () => harness.runExporter({ exporter: "linear", options: { push: true }, pmRoot: root }),
-        (err: unknown) => {
-          assert.ok(err instanceof CommandError);
-          assert.match((err as Error).message, /--push requires --team/);
-          return true;
-        },
-      );
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear export --push with an env team logs the default-team message and pushes", async () => {
-  const server = await issuesServerTeamPush();
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    const add = spawnSync(
-      PM_BIN,
-      ["--path", root, "create", "--title", "Env push", "--status", "open", "--priority", "1", "--description", "fresh"],
-      PM_SPAWN_OPTS,
-    );
-    assert.strictEqual(add.status, 0, `pm create failed: ${add.stderr}`);
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url, LINEAR_DEFAULT_TEAM: "eng" },
-      async () => {
-        const { result } = await harness.runExporter({
-          exporter: "linear",
-          options: { push: true },
-          pmRoot: root,
-        });
-        const r = result as { pushed: boolean; created: number; team: string; teamSource: string };
-        assert.equal(r.pushed, true);
-        assert.equal(r.created, 1);
-        assert.equal(r.team, "ENG");
-        assert.equal(r.teamSource, "env");
+test("linear export --push without LINEAR_API_KEY throws USAGE", async (t) => {
+  const { root, dispatch } = await commandWorkspace(t);
+  await withEnv({ LINEAR_API_KEY: undefined }, async () => {
+    await assert.rejects(
+      () => dispatch.exporter({ push: true, team: "ENG" }),
+      (err: unknown) => {
+        assert.ok(err instanceof CommandError);
+        assert.match((err as Error).message, /--push requires LINEAR_API_KEY/);
+        return true;
       },
     );
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
-test("linear export --push isolates an issueUpdate mutation failure and continues", async () => {
+test("linear export --push with a key but no team throws USAGE", async (t) => {
+  const { root, dispatch } = await commandWorkspace(t);
+  await withEnv({ LINEAR_API_KEY: "lin_test", LINEAR_DEFAULT_TEAM: undefined }, async () => {
+    await assert.rejects(
+      () => dispatch.exporter({ push: true }),
+      (err: unknown) => {
+        assert.ok(err instanceof CommandError);
+        assert.match((err as Error).message, /--push requires --team/);
+        return true;
+      },
+    );
+  });
+});
+
+test("linear export --push with an env team logs the default-team message and pushes", async (t) => {
+  const server = await issuesServerTeamPush();
+  const { root, dispatch } = await commandWorkspace(t, server);
+  createWorkspaceItem(root, "Env push", ["--status", "open", "--priority", "1", "--description", "fresh"]);
+  await withLinearEnv(server.url, async () => {
+    const { result } = await dispatch.exporter({ push: true });
+    const r = result as { pushed: boolean; created: number; team: string; teamSource: string };
+    assert.equal(r.pushed, true);
+    assert.equal(r.created, 1);
+    assert.equal(r.team, "ENG");
+    assert.equal(r.teamSource, "env");
+  }, { LINEAR_DEFAULT_TEAM: "eng" });
+});
+
+test("linear export --push isolates an issueUpdate mutation failure and continues", async (t) => {
   // Import one item (linked), then push with a server that returns a GraphQL
   // error for every mutation; the linked item's update fails and is skipped.
-  const server = await issuesServerTeamPushErrors();
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        await syncLinearIssues({ team: "ENG", limit: 100 }, root, {
-          fetchIssues: async () => [issue("ENG-1")],
-        });
-      },
-    );
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness.runExporter({
-          exporter: "linear",
-          options: { push: true, team: "ENG" },
-          pmRoot: root,
-          global: { json: true },
-        });
-        const r = result as { updated: number; skipped: number };
-        assert.equal(r.updated, 0, "the linked update failed");
-        assert.equal(r.skipped, 1, "the failed update was skipped, not aborted");
-      },
-    );
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// linear-sync importer handler
-// ---------------------------------------------------------------------------
-
-test("linear-sync import without a team throws USAGE", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    await withEnv({ LINEAR_DEFAULT_TEAM: undefined }, async () => {
-      await assert.rejects(
-        () => harness.runImporter({ importer: "linear-sync", options: {}, pmRoot: root, global: { json: true } }),
-        (err: unknown) => {
-          assert.ok(err instanceof CommandError);
-          assert.match((err as Error).message, /linear-sync importer requires a 'team' option/);
-          return true;
-        },
-      );
+  const server = await issuesServerTeamPush("update rejected");
+  const { root, dispatch } = await commandWorkspace(t, server);
+  await withLinearEnv(server.url, async () => {
+    await syncLinearIssues({ team: "ENG", limit: 100 }, root, {
+      fetchIssues: async () => [issue("ENG-1")],
     });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear-sync import writes items through the real fetch", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  const harness = await getHarness();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness.runImporter({
-          importer: "linear-sync",
-          options: { team: "ENG" },
-          pmRoot: root,
-          global: { json: true },
-        });
-        const r = result as { synced: number; created: number };
-        assert.equal(r.synced, 2);
-        assert.equal(r.created, 2);
-      },
-    );
-    assert.equal(itemCount(root), 2);
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear-sync import --atomic commits through the real SDK", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  const harness = await getHarness();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness.runImporter({
-          importer: "linear-sync",
-          options: { team: "ENG", atomic: true, forwardOnly: true },
-          pmRoot: root,
-          global: { json: true },
-        });
-        const r = result as { atomic: boolean; synced: number; transactionId: string };
-        assert.equal(r.atomic, false);
-        assert.equal(r.synced, 2);
-        assert.equal((r as unknown as { importMode: string }).importMode, "forward-only");
-      },
-    );
-    assert.equal(itemCount(root), 2);
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  });
+  await withLinearEnv(server.url, async () => {
+    const { result } = await dispatch.exporter({ push: true, team: "ENG" }, true);
+    const r = result as { updated: number; skipped: number };
+    assert.equal(r.updated, 0, "the linked update failed");
+    assert.equal(r.skipped, 1, "the failed update was skipped, not aborted");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -1012,278 +509,63 @@ async function viewerServer(): Promise<LinearServer> {
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ data: { viewer: { id: "viewer-1" } } }));
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.removeListener("error", reject);
-      resolve();
-    });
-  });
-  const addr = server.address();
-  if (addr === null || typeof addr === "string") throw new Error("server not listening");
+  await listen(server);
+  const port = getPort(server);
   return {
-    url: "http://127.0.0.1:" + addr.port,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    url: "http://127.0.0.1:" + port,
+    close: () => closeServer(server),
   };
 }
 
-/** A local server that answers the team query and a successful create mutation. */
-async function issuesServerTeamPush(): Promise<LinearServer> {
+/** Serve a stable team and either a successful or a refused export mutation. */
+async function issuesServerTeamPush(error?: string): Promise<LinearServer> {
+  const team = { id: "team-1", states: { nodes: [] }, labels: { nodes: [] }, cycles: { nodes: [] } };
+  const created = { id: "lin-1", identifier: "ENG-NEW", url: "https://linear.app/issue/ENG-NEW" };
   const server = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
-    req.on("end", () => {
-      const body = Buffer.concat(chunks).toString("utf8");
-      if (body.includes("teams(")) {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({
-          data: { teams: { nodes: [{ id: "team-1", states: { nodes: [] }, labels: { nodes: [] }, cycles: { nodes: [] } }] } },
-        }));
-        return;
-      }
+    onBody(req, (body) => {
+      const response = body.includes("teams(") ? { data: { teams: { nodes: [team] } } }
+        : error ? { errors: [{ message: error }] } : { data: { issueCreate: { success: true, issue: created } } };
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ data: { issueCreate: { success: true, issue: { id: "lin-1", identifier: "ENG-NEW", url: "https://linear.app/issue/ENG-NEW" } } } }));
-    });
+      res.end(JSON.stringify(response));
+    }, "buffer");
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.removeListener("error", reject);
-      resolve();
-    });
-  });
-  const addr = server.address();
-  if (addr === null || typeof addr === "string") throw new Error("server not listening");
-  return {
-    url: "http://127.0.0.1:" + addr.port,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
+  await listen(server);
+  return { url: "http://127.0.0.1:" + getPort(server), close: () => closeServer(server) };
 }
 
-/** A local server that answers the team query but returns a GraphQL error for every mutation. */
-async function issuesServerTeamPushErrors(): Promise<LinearServer> {
-  const server = http.createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
-    req.on("end", () => {
-      const body = Buffer.concat(chunks).toString("utf8");
-      if (body.includes("teams(")) {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({
-          data: { teams: { nodes: [{ id: "team-1", states: { nodes: [] }, labels: { nodes: [] }, cycles: { nodes: [] } }] } },
-        }));
-        return;
-      }
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ errors: [{ message: "update rejected" }] }));
-    });
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.removeListener("error", reject);
-      resolve();
-    });
-  });
-  const addr = server.address();
-  if (addr === null || typeof addr === "string") throw new Error("server not listening");
-  return {
-    url: "http://127.0.0.1:" + addr.port,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
+/** Exercise the real host entry point selected by a route case. */
+function callImportRoute(
+  dispatch: ReturnType<typeof workspaceDispatch>,
+  route: "linear sync" | "linear import" | "linear-sync import",
+  options: Record<string, unknown>, json: boolean,
+) {
+  if (route === "linear sync") return dispatch.command(route, options, json);
+  return dispatch.importer(route === "linear import" ? "linear" : "linear-sync", options, json);
 }
 
-/**
- * Run a command through the harness with json global mode and unwrap the result.
- *
- * The harness returns `{ handled, result, warnings }`; in json mode the handler
- * return value is the structured object we assert on.
- */
-async function harness_runCommand_json(
-  harness: ExtensionTestHarness,
-  opts: { command: string; options: Record<string, unknown>; pmRoot: string },
-): Promise<{ result: unknown }> {
-  return harness.runCommand({
-    command: opts.command,
-    options: opts.options,
-    pmRoot: opts.pmRoot,
-    global: { json: true },
-  });
-}
 // ---------------------------------------------------------------------------
 // Non-JSON handler branches (the harness defaults to json:true; these opt out)
 // ---------------------------------------------------------------------------
 
-test("linear sync --dry-run prints the full human preview with maps (non-json, env team)", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    await withEnv({ LINEAR_DEFAULT_TEAM: "ENG" }, async () => {
-      // passthrough project map + status map + field map -> every preview line.
-      const { result } = await harness.runCommand({
-        command: "linear sync",
-        options: { "dry-run": true, "project-map": true, "status-map": "In Progress=blocked", "map": "identifier=ignore" },
-        pmRoot: root,
-        global: { json: false },
-      });
-      const plan = result as { dryRun: boolean; projectMap: { passthrough: boolean } };
-      assert.equal(plan.dryRun, true);
-      assert.equal(plan.projectMap.passthrough, true);
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+
+test("linear sync --dry-run prints the explicit project map (non-json)", async (t) => {
+  const { root, dispatch } = await commandWorkspace(t);
+  const { result } = await dispatch.command("linear sync", { team: "ENG", "dry-run": true, "project-map": "Mobile App=mobile" }, false);
+  const plan = result as { projectMap: { enabled: boolean; passthrough: boolean; map: Record<string, string> } };
+  assert.equal(plan.projectMap.enabled, true);
+  assert.equal(plan.projectMap.passthrough, false);
+  assert.equal(plan.projectMap.map["mobile app"], "mobile");
 });
 
-test("linear sync --dry-run prints the explicit project map (non-json)", async () => {
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    const { result } = await harness.runCommand({
-      command: "linear sync",
-      options: { team: "ENG", "dry-run": true, "project-map": "Mobile App=mobile" },
-      pmRoot: root,
-      global: { json: false },
-    });
-    const plan = result as { projectMap: { enabled: boolean; passthrough: boolean; map: Record<string, string> } };
-    assert.equal(plan.projectMap.enabled, true);
-    assert.equal(plan.projectMap.passthrough, false);
-    assert.equal(plan.projectMap.map["mobile app"], "mobile");
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear sync writes items non-json with an env team and logs the default-team message", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url, LINEAR_DEFAULT_TEAM: "eng" },
-      async () => {
-        const { result } = await (await getHarness()).runCommand({
-          command: "linear sync",
-          options: {},
-          pmRoot: root,
-          global: { json: false },
-        });
-        const r = result as { synced: number; teamSource: string };
-        assert.equal(r.synced, 2);
-        assert.equal(r.teamSource, "env");
-      },
-    );
-    assert.equal(itemCount(root), 2);
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear validate --check-network prints the human reachability line (non-json)", async () => {
-  const server = await viewerServer();
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url },
-      async () => {
-        const { result } = await harness.runCommand({
-          command: "linear validate",
-          options: { "check-network": true },
-          pmRoot: root,
-          global: { json: false },
-        });
-        const diag = result as { networkChecked: boolean; networkOk: boolean };
-        assert.equal(diag.networkChecked, true);
-        assert.equal(diag.networkOk, true);
-      },
-    );
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear import writes items non-json with an env team and logs the default-team message", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  const harness = await getHarness();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url, LINEAR_DEFAULT_TEAM: "eng" },
-      async () => {
-        const { result } = await harness.runImporter({
-          importer: "linear",
-          options: {},
-          pmRoot: root,
-          global: { json: false },
-        });
-        const r = result as { imported: number; teamSource: string };
-        assert.equal(r.imported, 2);
-        assert.equal(r.teamSource, "env");
-      },
-    );
-    assert.equal(itemCount(root), 2);
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear export --push non-json with an env team logs the default-team message", async () => {
+test("linear export --push non-json with an env team logs the default-team message", async (t) => {
   const server = await issuesServerTeamPush();
-  const harness = await getHarness();
-  const root = freshWorkspace();
-  try {
-    const add = spawnSync(
-      PM_BIN,
-      ["--path", root, "create", "--title", "Env push nj", "--status", "open", "--priority", "1", "--description", "fresh"],
-      PM_SPAWN_OPTS,
-    );
-    assert.strictEqual(add.status, 0, `pm create failed: ${add.stderr}`);
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url, LINEAR_DEFAULT_TEAM: "eng" },
-      async () => {
-        const { result } = await harness.runExporter({
-          exporter: "linear",
-          options: { push: true },
-          pmRoot: root,
-          global: { json: false },
-        });
-        const r = result as { pushed: boolean; created: number; teamSource: string };
-        assert.equal(r.pushed, true);
-        assert.equal(r.created, 1);
-        assert.equal(r.teamSource, "env");
-      },
-    );
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("linear-sync import non-json with an env team logs the default-team message", async () => {
-  const server = await issuesServer();
-  const root = freshWorkspace();
-  const harness = await getHarness();
-  try {
-    await withEnv(
-      { LINEAR_API_KEY: "lin_test", LINEAR_API_BASE_URL: server.url, LINEAR_DEFAULT_TEAM: "eng" },
-      async () => {
-        const { result } = await harness.runImporter({
-          importer: "linear-sync",
-          options: {},
-          pmRoot: root,
-          global: { json: false },
-        });
-        const r = result as { synced: number; teamSource: string };
-        assert.equal(r.synced, 2);
-        assert.equal(r.teamSource, "env");
-      },
-    );
-    assert.equal(itemCount(root), 2);
-  } finally {
-    await server.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  const { root, dispatch } = await commandWorkspace(t, server);
+  createWorkspaceItem(root, "Env push nj", ["--status", "open", "--priority", "1", "--description", "fresh"]);
+  await withLinearEnv(server.url, async () => {
+    const { result } = await dispatch.exporter({ push: true }, false);
+    const r = result as { pushed: boolean; created: number; teamSource: string };
+    assert.equal(r.pushed, true);
+    assert.equal(r.created, 1);
+    assert.equal(r.teamSource, "env");
+  }, { LINEAR_DEFAULT_TEAM: "eng" });
 });

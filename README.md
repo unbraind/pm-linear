@@ -608,6 +608,8 @@ npm run dev
 
 The compiled output lands in `dist/index.js`, which is the entry point referenced by `manifest.json`.
 
+Run `npm run lint` and `npm run duplication` to check the source, scripts, and tests with the fleet policy from `pm-ops`. The duplication check rejects any clone found at the canonical 50-token minimum. Both checks run in `release:check`, including in CI.
+
 ---
 
 ## License

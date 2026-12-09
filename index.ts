@@ -12,6 +12,7 @@ import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm } fro
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 
+import type * as RuntimeSdk from "@unbrained/pm-cli/sdk/runtime";
 import type * as PublicSdk from "@unbrained/pm-cli/sdk";
 import type {
   ItemMetadata,
@@ -491,23 +492,31 @@ function mapStatus(
 // matching is done case-insensitively in resolveStatus + lookupStatusOverride.
 // Pure + exported for unit testing.
 // ---------------------------------------------------------------------------
-export function parseStatusMap(raw: string | undefined): Record<string, string> {
-  const map: Record<string, string> = {};
-  if (!raw) return map;
-  for (const pair of raw.split(",")) {
+/** Parse non-empty comma-separated mapping entries at their first equals sign. */
+function readMappingPairs(raw: string | undefined): Array<[string, string]> {
+  const entries: Array<[string, string]> = [];
+  for (const pair of raw?.split(",") ?? []) {
     const idx = pair.indexOf("=");
     if (idx === -1) continue;
     const key = pair.slice(0, idx).trim();
     const value = pair.slice(idx + 1).trim();
-    // Last writer wins on a case-insensitive key collision; we keep the most
-    // recent original-case spelling so the map never silently merges entries.
-    if (key && value) {
-      const existing = Object.keys(map).find(
-        (k) => k.toLowerCase() === key.toLowerCase()
-      );
-      if (existing) delete map[existing];
-      Object.defineProperty(map, key, { value, enumerable: true, writable: true, configurable: true });
-    }
+    if (key && value) entries.push([key, value]);
+  }
+  return entries;
+}
+
+/** Write an own mapping entry even when a user supplies a prototype-shaped key. */
+function writeMappingPair(map: Record<string, string>, key: string, value: string): void {
+  Object.defineProperty(map, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
+export function parseStatusMap(raw: string | undefined): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const [key, value] of readMappingPairs(raw)) {
+    // Last writer wins on a case-insensitive collision while preserving spelling.
+    const existing = Object.keys(map).find((k) => k.toLowerCase() === key.toLowerCase());
+    if (existing) delete map[existing];
+    writeMappingPair(map, key, value);
   }
   return map;
 }
@@ -638,20 +647,10 @@ export function parseProjectMap(raw: string | undefined): ProjectMap {
     return { enabled: true, passthrough: true, map: {} };
   }
   const map: Record<string, string> = {};
-  let sawPair = false;
-  for (const pair of trimmed.split(",")) {
-    const idx = pair.indexOf("=");
-    if (idx === -1) continue;
-    const key = pair.slice(0, idx).trim().toLowerCase();
-    const value = pair.slice(idx + 1).trim();
-    if (key && value) {
-      Object.defineProperty(map, key, { value, enumerable: true, writable: true, configurable: true });
-      sawPair = true;
-    }
-  }
-  // A value with no usable pairs (e.g. "garbage") still enables passthrough so
-  // the flag is never silently a no-op.
-  return { enabled: true, passthrough: !sawPair, map };
+  const pairs = readMappingPairs(trimmed);
+  for (const [key, value] of pairs) writeMappingPair(map, key.toLowerCase(), value);
+  // A value with no usable pairs still enables verbatim project tags.
+  return { enabled: true, passthrough: pairs.length === 0, map };
 }
 
 // Resolve the project tag for an issue's project name under a ProjectMap, or
@@ -683,16 +682,7 @@ export function resolveProjectTag(
 // assignee, identifier, estimate, cycle, customer.
 // ---------------------------------------------------------------------------
 export function parseFieldMap(raw: string | undefined): Record<string, string> {
-  const map: Record<string, string> = {};
-  if (!raw) return map;
-  for (const pair of raw.split(",")) {
-    const idx = pair.indexOf("=");
-    if (idx === -1) continue;
-    const key = pair.slice(0, idx).trim().toLowerCase();
-    const value = pair.slice(idx + 1).trim().toLowerCase();
-    if (key && value) Object.defineProperty(map, key, { value, enumerable: true, writable: true, configurable: true });
-  }
-  return map;
+  return Object.fromEntries(readMappingPairs(raw).map(([key, value]) => [key.toLowerCase(), value.toLowerCase()]));
 }
 
 // True when the Linear field is suppressed via `--map <field>=ignore`. Pure.
@@ -1186,7 +1176,7 @@ function linearRequestOnce<TData>(
 }
 
 const sleep = (ms: number): Promise<void> =>
-  new Promise((r) => setTimeout(r, ms));
+  new Promise((r) => { setTimeout(r, ms); });
 
 /**
  * Send a Linear GraphQL request with bounded exponential-backoff retry.
@@ -1263,7 +1253,9 @@ const COMPLETE_READ_RECOVERY =
  * type-only edge (see the file header), so a missing peer surfaces as a
  * CommandError from the reader instead of a failed extension import.
  */
-const importRuntimeSdk = (): Promise<typeof import("@unbrained/pm-cli/sdk/runtime")> => import("@unbrained/pm-cli/sdk/runtime");
+const importRuntimeSdk = (): Promise<typeof RuntimeSdk> =>
+  // eslint-disable-next-line no-restricted-syntax -- A static import would prevent loading the extension without the host peer.
+  import("@unbrained/pm-cli/sdk/runtime");
 
 /**
  * Certify a whole-tracker SDK answer and validate the fields consumed by Linear.
@@ -3021,6 +3013,61 @@ export interface LinearImportReceipt {
   recoveredItems?: number;
 }
 
+/** Decode the filters and write options accepted by all three import routes. */
+async function readSyncOptions(team: string, options: Record<string, unknown>): Promise<SyncOptions> {
+  const project = readStringOption(options, "project");
+  const stateFilter = readStringOption(options, "state");
+  const cycleFilter = normalizeCycleFilter(readStringOption(options, "cycle"));
+  const assignee = readStringOption(options, "assignee");
+  const label = readStringOption(options, "label");
+  const updatedSince = readStringOption(options, "updated-since");
+  const statusMap = parseStatusMap(readStringOption(options, "status-map"));
+  const fieldMap = parseFieldMap(readStringOption(options, "map"));
+  const projectMap = parseProjectMap(readProjectMapOption(options));
+  const estimateMapping = await readEstimateJsonOption(options, "estimate-mapping", estimateMappingShape) as LinearEstimateMapping | undefined;
+  const limit = readNumberOption(options, "limit") ?? 100;
+  const dryRun = readBooleanOption(options, "dry-run");
+  const atomic = readBooleanOption(options, "atomic");
+
+  return {
+    team, project, stateFilter, cycleFilter, assignee, label, updatedSince,
+    statusMap, fieldMap, projectMap, estimateMapping, limit, dryRun, atomic, forwardOnly: readBooleanOption(options, "forward-only"),
+    schemaVersion: readStringOption(options, "schema-version"),
+  };
+}
+
+/** Only an unqualified dry run renders a fully offline GraphQL preview. */
+function isOfflineImportPreview(opts: SyncOptions): boolean {
+  return Boolean(opts.dryRun && !opts.atomic && !opts.forwardOnly);
+}
+
+/** Preserve the route-specific count key and the shared import output fields. */
+function formatImportResult(result: SyncResult, teamSource: "flag" | "env", countKey: "synced" | "imported") {
+  return {
+    ...linearImportStatus(result),
+    [countKey]: result.synced,
+    created: result.created,
+    updated: result.updated,
+    skipped: result.skipped,
+    team: result.team.toUpperCase(),
+    teamSource,
+    ...(result.schema ? { schema: result.schema } : {}),
+    ...(result.importMode ? { importMode: result.importMode, importResults: result.importResults, unconfirmed: result.unconfirmed ?? 0, atomic: false } : {}),
+    ...(result.estimateSkips ? { estimateSkips: result.estimateSkips, omittedEstimateSkips: result.omittedEstimateSkips } : {}),
+    dryRun: Boolean(result.dryRun),
+  };
+}
+
+/** The two importer aliases, unlike the sync command, expose recovery metadata. */
+function formatAtomicReceipt(result: SyncResult) {
+  return {
+    ...(result.atomic ? { atomic: true } : {}),
+    ...(result.transactionId !== undefined ? { transactionId: result.transactionId } : {}),
+    ...(result.recovered !== undefined ? { recovered: result.recovered } : {}),
+    ...(result.recoveredItems !== undefined ? { recoveredItems: result.recoveredItems } : {}),
+  };
+}
+
 /** Fetched provider data and its native write receipt, returned by every sync mode. */
 export interface SyncResult extends LinearImportReceipt {
   schema?: LinearSchemaReport;
@@ -3269,9 +3316,10 @@ function assertSdkFunction<F extends (...args: never[]) => unknown>(
 }
 
 async function loadImportSdk(
-  importSdk: () => Promise<Partial<typeof import("@unbrained/pm-cli/sdk")>> =
+  importSdk: () => Promise<Partial<typeof PublicSdk>> =
+    // eslint-disable-next-line no-restricted-syntax -- Load the optional host peer inside the usage-error boundary.
     () => import("@unbrained/pm-cli/sdk"),
-): Promise<Partial<typeof import("@unbrained/pm-cli/sdk")>> {
+): Promise<Partial<typeof PublicSdk>> {
   try {
     return await importSdk();
   } catch (err: unknown) {
@@ -3576,7 +3624,7 @@ export async function syncLinearIssues(
     if (options.estimateMapping && (!issue.team || options.estimateMapping.teamId !== issue.team.id || options.estimateMapping.scaleRevision !== linearEstimateScaleRevision(issue.team))) {
       throw new LinearEstimateRefusal("estimate_scope_mismatch", "Declare a mapping for the fetched issue's exact team and current scale revision; review linear estimates before importing.");
     }
-    let previousTags = ownMappingValue(existingByLinearId, issue.id)?.tags;
+    const previousTags = ownMappingValue(existingByLinearId, issue.id)?.tags;
     const plan = buildItemPlan(
       issue,
       statusMap,
@@ -3819,7 +3867,7 @@ async function resolveTeamContext(apiKey: string, teamKey: string): Promise<Team
     if (c.name) Object.defineProperty(cyclesByName, String(c.name).trim().toLowerCase(), { value: c.id, enumerable: true, writable: true, configurable: true });
     // Numbered cycles often have no name; index by number too so a
     // `cycle:42` tag still resolves.
-    if (c.number != null) Object.defineProperty(cyclesByName, String(c.number).trim().toLowerCase(), { value: c.id, enumerable: true, writable: true, configurable: true });
+    if (c.number !== null && c.number !== undefined) Object.defineProperty(cyclesByName, String(c.number).trim().toLowerCase(), { value: c.id, enumerable: true, writable: true, configurable: true });
   }
   return { teamId: node.id, statesByName, labelsByName, cyclesByName };
 }
@@ -4282,6 +4330,15 @@ async function renderImportDryRun(
  */
 const defineExtension = <TModule extends ExtensionModule>(module: TModule): TModule => module;
 
+/** Flags with the same spelling and help on sync and importer routes. */
+const linearImportSharedFlags = {
+  estimateMapping: { long: "--estimate-mapping", value_name: "file", description: "Explicit team/scale-bound points-to-minute lookup JSON; never infer time from points." },
+  schemaVersion: { long: "--schema-version", value_name: "version", description: "Require the reviewed schema version before local changes." },
+  atomic: { long: "--atomic", description: "Deprecated atomic request: refused unless --forward-only explicitly accepts per-item application" },
+  forwardOnly: { long: "--forward-only", description: "Accept per-item writes that retain earlier successes; required to migrate an explicit --atomic request" },
+  skipPreflightNetwork: { long: "--skip-preflight-network", description: "Skip the preflight reachability probe (offline/CI)" },
+};
+
 export default defineExtension({
   name: "pm-linear",
   version: "2026.12.8",
@@ -4430,12 +4487,12 @@ export default defineExtension({
         { long: "--map", value_name: "map", description: "Remap Linear->pm fields, e.g. \"identifier=ignore,priority=ignore\". Optional." },
         { long: "--project-map", value_name: "map", description: "Tag items by Linear project name. Bare flag tags with the verbatim name; \"Mobile=mobile,Web=web\" remaps. Optional." },
         { long: "--limit", value_name: "n", description: "Maximum number of issues to fetch (default: 100)" },
-        { long: "--estimate-mapping", value_name: "file", description: "Explicit team/scale-bound points-to-minute lookup JSON; never infer time from points." },
-        { long: "--schema-version", value_name: "version", description: "Require the reviewed schema version before local changes." },
-        { long: "--atomic", description: "Deprecated atomic request: refused unless --forward-only explicitly accepts per-item application" },
-        { long: "--forward-only", description: "Accept per-item writes that retain earlier successes; required to migrate an explicit --atomic request" },
+        linearImportSharedFlags.estimateMapping,
+        linearImportSharedFlags.schemaVersion,
+        linearImportSharedFlags.atomic,
+        linearImportSharedFlags.forwardOnly,
         { long: "--dry-run", description: "Preview the exact GraphQL request without writes. Offline on its own; with --forward-only it fetches and simulates the apply path, so it needs LINEAR_API_KEY" },
-        { long: "--skip-preflight-network", description: "Skip the preflight reachability probe (offline/CI)" },
+        linearImportSharedFlags.skipPreflightNetwork,
       ],
 
       async run(ctx) {
@@ -4449,31 +4506,13 @@ export default defineExtension({
           );
         }
         const team = teamSelection.team;
-        const project = readStringOption(ctx.options, "project");
-        const stateFilter = readStringOption(ctx.options, "state");
-        const cycleFilter = normalizeCycleFilter(readStringOption(ctx.options, "cycle"));
-        const assignee = readStringOption(ctx.options, "assignee");
-        const label = readStringOption(ctx.options, "label");
-        const updatedSince = readStringOption(ctx.options, "updated-since");
-        const statusMap = parseStatusMap(readStringOption(ctx.options, "status-map"));
-        const fieldMap = parseFieldMap(readStringOption(ctx.options, "map"));
-        const projectMap = parseProjectMap(readProjectMapOption(ctx.options));
-        const estimateMapping = await readEstimateJsonOption(ctx.options, "estimate-mapping", estimateMappingShape) as LinearEstimateMapping | undefined;
-        const limit = readNumberOption(ctx.options, "limit") ?? 100;
-        const dryRun = readBooleanOption(ctx.options, "dry-run");
-        const atomic = readBooleanOption(ctx.options, "atomic");
-
-        const syncOpts: SyncOptions = {
-          team, project, stateFilter, cycleFilter, assignee, label, updatedSince,
-          statusMap, fieldMap, projectMap, estimateMapping, limit, dryRun, atomic, forwardOnly: readBooleanOption(ctx.options, "forward-only"),
-          schemaVersion: readStringOption(ctx.options, "schema-version"),
-        };
+        const syncOpts = await readSyncOptions(team, ctx.options);
 
         // --dry-run is fully offline: print the literal GraphQL request, no call.
         // --forward-only --dry-run is NOT offline: it fetches issues, shares the native
         // preparation/matching path, and reports create/update/skip counts
         // WITHOUT committing — handled inside syncLinearIssues.
-        if (dryRun && !atomic && !readBooleanOption(ctx.options, "forward-only")) {
+        if (isOfflineImportPreview(syncOpts)) {
           return renderImportDryRun(ctx, syncOpts, teamSelection.source);
         }
 
@@ -4493,19 +4532,7 @@ export default defineExtension({
             console.error(summary);
           }
 
-          return {
-            ...linearImportStatus(result),
-            synced: result.synced,
-            created: result.created,
-            updated: result.updated,
-            skipped: result.skipped,
-            team: result.team.toUpperCase(),
-            teamSource: teamSelection.source,
-            ...(result.schema ? { schema: result.schema } : {}),
-            ...(result.importMode ? { importMode: result.importMode, importResults: result.importResults, unconfirmed: result.unconfirmed ?? 0, atomic: false } : {}),
-            ...(result.estimateSkips ? { estimateSkips: result.estimateSkips, omittedEstimateSkips: result.omittedEstimateSkips } : {}),
-            dryRun: Boolean(result.dryRun),
-          };
+          return formatImportResult(result, teamSelection.source, "synced");
         } catch (err: unknown) {
           // Preserve a more specific exitCode (e.g. a missing API key is a
           // USAGE error) rather than flattening everything to a generic failure.
@@ -4619,12 +4646,12 @@ export default defineExtension({
       { long: "--map", value_name: "map", description: "Remap Linear->pm fields, e.g. \"identifier=ignore\"." },
       { long: "--project-map", value_name: "map", description: "Tag items by Linear project name (bare flag = verbatim; \"Mobile=mobile\" remaps)." },
       { long: "--limit", value_name: "n", description: "Maximum number of issues to fetch (default: 100)." },
-      { long: "--estimate-mapping", value_name: "file", description: "Explicit team/scale-bound points-to-minute lookup JSON; never infer time from points." },
-        { long: "--schema-version", value_name: "version", description: "Require the reviewed schema version before local changes." },
-      { long: "--atomic", description: "Deprecated atomic request: refused unless --forward-only explicitly accepts per-item application" },
-      { long: "--forward-only", description: "Accept per-item writes that retain earlier successes; required to migrate an explicit --atomic request" },
+      linearImportSharedFlags.estimateMapping,
+      linearImportSharedFlags.schemaVersion,
+      linearImportSharedFlags.atomic,
+      linearImportSharedFlags.forwardOnly,
       { long: "--dry-run", description: "Print the exact GraphQL request without writes. Offline on its own; with --forward-only it fetches and simulates the apply path, so it needs LINEAR_API_KEY." },
-      { long: "--skip-preflight-network", description: "Skip the preflight reachability probe (offline/CI)" },
+      linearImportSharedFlags.skipPreflightNetwork,
     ];
     for (const command of ["linear import", "linear-sync import"]) api.registerFlags(command, linearImportFlags);
     api.registerFlags("linear export", [
@@ -4650,30 +4677,12 @@ export default defineExtension({
         );
       }
       const team = teamSelection.team;
-      const project = readStringOption(ctx.options, "project");
-      const stateFilter = readStringOption(ctx.options, "state");
-      const cycleFilter = normalizeCycleFilter(readStringOption(ctx.options, "cycle"));
-      const assignee = readStringOption(ctx.options, "assignee");
-      const label = readStringOption(ctx.options, "label");
-      const updatedSince = readStringOption(ctx.options, "updated-since");
-      const statusMap = parseStatusMap(readStringOption(ctx.options, "status-map"));
-      const fieldMap = parseFieldMap(readStringOption(ctx.options, "map"));
-      const projectMap = parseProjectMap(readProjectMapOption(ctx.options));
-        const estimateMapping = await readEstimateJsonOption(ctx.options, "estimate-mapping", estimateMappingShape) as LinearEstimateMapping | undefined;
-      const limit = readNumberOption(ctx.options, "limit") ?? 100;
-      const dryRun = readBooleanOption(ctx.options, "dry-run");
-      const atomic = readBooleanOption(ctx.options, "atomic");
-
-      const syncOpts: SyncOptions = {
-        team, project, stateFilter, cycleFilter, assignee, label, updatedSince,
-        statusMap, fieldMap, projectMap, estimateMapping, limit, dryRun, atomic, forwardOnly: readBooleanOption(ctx.options, "forward-only"),
-        schemaVersion: readStringOption(ctx.options, "schema-version"),
-      };
+      const syncOpts = await readSyncOptions(team, ctx.options);
 
       // --dry-run is fully offline: emit the literal GraphQL request, no call.
       // --forward-only --dry-run shares the native prep/matching path (fetches issues,
       // reports counts, no commit) - handled inside syncLinearIssues.
-      if (dryRun && !atomic && !readBooleanOption(ctx.options, "forward-only")) {
+      if (isOfflineImportPreview(syncOpts)) {
         const plan = await renderImportDryRun(ctx, syncOpts, teamSelection.source);
         return { imported: 0, created: 0, updated: 0, skipped: 0, ...plan };
       }
@@ -4692,21 +4701,8 @@ export default defineExtension({
           );
         }
         return {
-          ...linearImportStatus(result),
-          imported: result.synced,
-          created: result.created,
-          updated: result.updated,
-          skipped: result.skipped,
-          team: result.team.toUpperCase(),
-          teamSource: teamSelection.source,
-          ...(result.schema ? { schema: result.schema } : {}),
-          ...(result.importMode ? { importMode: result.importMode, importResults: result.importResults, unconfirmed: result.unconfirmed ?? 0, atomic: false } : {}),
-          ...(result.estimateSkips ? { estimateSkips: result.estimateSkips, omittedEstimateSkips: result.omittedEstimateSkips } : {}),
-          dryRun: Boolean(result.dryRun),
-          ...(result.atomic ? { atomic: true } : {}),
-          ...(result.transactionId !== undefined ? { transactionId: result.transactionId } : {}),
-          ...(result.recovered !== undefined ? { recovered: result.recovered } : {}),
-          ...(result.recoveredItems !== undefined ? { recoveredItems: result.recoveredItems } : {}),
+          ...formatImportResult(result, teamSelection.source, "imported"),
+          ...formatAtomicReceipt(result),
         };
       } catch (err: unknown) {
         if (err instanceof CommandError) throw err;
@@ -4871,35 +4867,9 @@ export default defineExtension({
           // with the importer's labels->tags mapping). Unknown tags are dropped.
           const labelIds = resolveLabelIds(payload.labels, teamCtx.labelsByName);
 
-          if (payload.alreadyInLinear && payload.linearId) {
-            // Idempotent update of the linked Linear issue.
-            const input: Record<string, unknown> = {
-              title: payload.title,
-              description: payload.description,
-            };
-            if (stateId) input.stateId = stateId;
-            if (typeof payload.priority === "number") input.priority = payload.priority;
-            if (labelIds.length > 0) input.labelIds = labelIds;
-            if (payload.dueDate) input.dueDate = payload.dueDate;
-            applyPushDynamicFields(input, payload, teamCtx.cyclesByName);
-            // Only the error envelope is consumed here — the mutation's
-            // `success`/`issue` payload is never read, so the data type is
-            // honestly `unknown` rather than an invented schema mirror.
-            const resp = await linearRequest<unknown>(apiKey, ISSUE_UPDATE_MUTATION, {
-              id: payload.linearId,
-              input,
-            });
-            if (resp.errors?.length) {
-              throw new Error(
-                `Linear issueUpdate failed: ${resp.errors.map((e) => e.message).join("; ")}`
-              );
-            }
-            updated++;
-            continue;
-          }
-
+          const linkedId = payload.alreadyInLinear && payload.linearId ? payload.linearId : undefined;
           const input: Record<string, unknown> = {
-            teamId: teamCtx.teamId,
+            ...(linkedId ? {} : { teamId: teamCtx.teamId }),
             title: payload.title,
             description: payload.description,
           };
@@ -4908,14 +4878,16 @@ export default defineExtension({
           if (labelIds.length > 0) input.labelIds = labelIds;
           if (payload.dueDate) input.dueDate = payload.dueDate;
           applyPushDynamicFields(input, payload, teamCtx.cyclesByName);
-          // Same contract as the update above: only `errors` is read.
-          const resp = await linearRequest<unknown>(apiKey, ISSUE_CREATE_MUTATION, { input });
+          // Only the GraphQL error envelope is consumed, not the mutation data.
+          const resp = linkedId
+            ? await linearRequest<unknown>(apiKey, ISSUE_UPDATE_MUTATION, { id: linkedId, input })
+            : await linearRequest<unknown>(apiKey, ISSUE_CREATE_MUTATION, { input });
           if (resp.errors?.length) {
-            throw new Error(
-              `Linear issueCreate failed: ${resp.errors.map((e) => e.message).join("; ")}`
-            );
+            const mutation = linkedId ? "issueUpdate" : "issueCreate";
+            throw new Error(`Linear ${mutation} failed: ${resp.errors.map((e) => e.message).join("; ")}`);
           }
-          created++;
+          if (linkedId) updated++;
+          else created++;
         } catch (err) {
           if (err instanceof LinearSourceRefusal) throw err;
           const message = err instanceof Error ? err.message : String(err);
@@ -4964,24 +4936,7 @@ export default defineExtension({
         console.error(`Using LINEAR_DEFAULT_TEAM=${team.toUpperCase()} (no --team provided).`);
       }
 
-      const limit = readNumberOption(ctx.options, "limit") ?? 100;
-      const stateFilter = readStringOption(ctx.options, "state");
-      const cycleFilter = normalizeCycleFilter(readStringOption(ctx.options, "cycle"));
-      const project = readStringOption(ctx.options, "project");
-      const assignee = readStringOption(ctx.options, "assignee");
-      const label = readStringOption(ctx.options, "label");
-      const statusMap = parseStatusMap(readStringOption(ctx.options, "status-map"));
-      const projectMap = parseProjectMap(readProjectMapOption(ctx.options));
-        const estimateMapping = await readEstimateJsonOption(ctx.options, "estimate-mapping", estimateMappingShape) as LinearEstimateMapping | undefined;
-      const dryRun = readBooleanOption(ctx.options, "dry-run");
-      const atomic = readBooleanOption(ctx.options, "atomic");
-
-      const syncOpts: SyncOptions = {
-        team, project, stateFilter, cycleFilter, assignee, label,
-        statusMap, fieldMap: parseFieldMap(readStringOption(ctx.options, "map")), projectMap, estimateMapping, limit, dryRun, atomic, forwardOnly: readBooleanOption(ctx.options, "forward-only"),
-        updatedSince: readStringOption(ctx.options, "updated-since"),
-        schemaVersion: readStringOption(ctx.options, "schema-version"),
-      };
+      const syncOpts = await readSyncOptions(team, ctx.options);
 
       // --dry-run is fully offline: emit the literal GraphQL request, no call
       // and no writes. --forward-only --dry-run shares the native prep/matching path
@@ -4989,7 +4944,7 @@ export default defineExtension({
       // syncLinearIssues, so dryRun is forwarded below. Without this guard,
       // syncLinearIssues would see dryRun=false and turn a requested preview
       // into a real workspace write.
-      if (dryRun && !atomic && !readBooleanOption(ctx.options, "forward-only")) {
+      if (isOfflineImportPreview(syncOpts)) {
         const plan = await renderImportDryRun(ctx, syncOpts, teamSelection.source);
         return {
           synced: 0,
@@ -5011,21 +4966,8 @@ export default defineExtension({
       }
 
       return {
-        ...linearImportStatus(result),
-        synced: result.synced,
-        created: result.created,
-        updated: result.updated,
-        skipped: result.skipped,
-        team: result.team.toUpperCase(),
-        teamSource: teamSelection.source,
-        ...(result.schema ? { schema: result.schema } : {}),
-          ...(result.importMode ? { importMode: result.importMode, importResults: result.importResults, unconfirmed: result.unconfirmed ?? 0, atomic: false } : {}),
-          ...(result.estimateSkips ? { estimateSkips: result.estimateSkips, omittedEstimateSkips: result.omittedEstimateSkips } : {}),
-        dryRun: Boolean(result.dryRun),
-        ...(result.atomic ? { atomic: true } : {}),
-        ...(result.transactionId !== undefined ? { transactionId: result.transactionId } : {}),
-        ...(result.recovered !== undefined ? { recovered: result.recovered } : {}),
-        ...(result.recoveredItems !== undefined ? { recoveredItems: result.recoveredItems } : {}),
+        ...formatImportResult(result, teamSelection.source, "synced"),
+        ...formatAtomicReceipt(result),
       };
     });
   },

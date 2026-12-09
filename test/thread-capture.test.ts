@@ -1,8 +1,7 @@
 /** Explicit thread evidence against real non-git SDK trackers and a read-only HTTP fixture. */
+import { attachFixtureProvider, isolatedTrackerEnv, plainTracker, cursorProvider } from "./support/linear-fixtures.ts";
 import assert from "node:assert/strict";
-import http from "node:http";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readdir, readFile, rm, stat, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -24,38 +23,15 @@ function thread() {
 
 /** Allocate an isolated tracker and transport; remove git from PATH after initialization. */
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "linear-capture-"));
-  const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" });
-  await pm.init("capture-fixture");
+  const { root, pm } = await plainTracker("linear-capture-", "capture-fixture");
   await pm.create({ title: "Existing context", id: "existing", createMode: "progressive" });
   const state = { node: thread() as unknown, errors: undefined as unknown, status: 200,
     respond: undefined as ((after: string | null, count: number) => unknown | Promise<unknown>) | undefined };
-  const requests: Array<{ query: string; variables: { id: string; after: string | null } }> = [];
-  const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (chunk: Buffer) => { raw += chunk.toString(); });
-    req.on("end", async () => {
-      const request = JSON.parse(raw) as typeof requests[number];
-      requests.push(request);
-      res.writeHead(state.status, { "Content-Type": "application/json", Connection: "close" });
-      res.end(JSON.stringify({ data: { comment: state.respond ? await state.respond(request.variables.after, requests.length) : state.node }, errors: state.errors }));
-    });
+  const { requests, server } = cursorProvider(() => state.status, async ({ variables }) => {
+    const comment = state.respond ? await state.respond(variables.after, requests.length) : state.node;
+    return JSON.stringify({ data: { comment }, errors: state.errors });
   });
-  await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const changes = { LINEAR_API_KEY: "synthetic-key", LINEAR_API_BASE_URL: `http://127.0.0.1:${address.port}/graphql`,
-    PATH: root, GIT_CEILING_DIRECTORIES: tmpdir() };
-  const saved = Object.fromEntries(Object.keys(changes).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, changes);
-  t.after(async () => {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
-    await new Promise<void>((resolve) => { server.close(() => resolve()); });
-    await chmod(root, 0o700);
-    await rm(root, { recursive: true, force: true });
-  });
+  await attachFixtureProvider(t, server, isolatedTrackerEnv(root), async () => { await chmod(root, 0o700); await rm(root, { recursive: true, force: true }); });
   const options: ThreadCaptureOptions = { threadId: "root", itemId: "existing" };
   return { root, pm, state, requests, options };
 }

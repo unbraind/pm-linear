@@ -8,10 +8,9 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   DATE_FLAG,

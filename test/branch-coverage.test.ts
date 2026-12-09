@@ -1,3 +1,5 @@
+import { makeHarnessGetter } from "./support/linear-fixtures.ts";
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -5,12 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import {
-  createExtensionTestHarness,
-  type ExtensionTestHarness,
-} from "@unbrained/pm-cli/sdk/testing";
 
-import extension, {
+import {
   applyPushDynamicFields,
   buildExportMutationPlan,
   buildItemPlan,
@@ -75,17 +73,7 @@ function workspace(prefix = "fixture"): string {
   return root;
 }
 
-let harness: ExtensionTestHarness | undefined;
-async function getHarness(): Promise<ExtensionTestHarness> {
-  if (!harness) {
-    harness = await createExtensionTestHarness(extension, {
-      name: "pm-linear",
-      capabilities: ["commands", "schema", "importers", "preflight"],
-    });
-    assert.deepEqual(harness.activation.failed, []);
-  }
-  return harness;
-}
+const getHarness = makeHarnessGetter();
 
 test("option readers cover non-string teams, numeric limits, and project-map spellings", async () => {
   assert.deepEqual(resolveTeamSelection({ team: 123 }), { team: "123", source: "flag" });

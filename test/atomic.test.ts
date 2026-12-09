@@ -1,3 +1,5 @@
+import { makeHarnessGetter } from "./support/linear-fixtures.ts";
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -5,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import extension, {
+import {
   CommandError,
   EXIT_CODE,
   buildAtomicImportMutations,
@@ -15,7 +17,6 @@ import extension, {
   syncLinearIssues,
 } from "../index.ts";
 import type { PreparedLinearImport, LinearIssue } from "../index.ts";
-import { createExtensionTestHarness, type ExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 
 const PM_BIN = process.platform === "win32" ? "pm.cmd" : "pm";
 const PM_SPAWN_OPTS = {
@@ -555,17 +556,7 @@ test("a settings read fault aborts before commit rather than forking identity", 
 // Activated once through pm's REAL engine via createExtensionTestHarness so the
 // importer is exercised through real dispatch (runImporter), not a hand-rolled
 // api double that registers the handler and then never evaluates it.
-let atomicHarness: ExtensionTestHarness | undefined;
-async function getAtomicHarness(): Promise<ExtensionTestHarness> {
-  if (!atomicHarness) {
-    atomicHarness = await createExtensionTestHarness(extension, {
-      name: "pm-linear",
-      capabilities: ["commands", "schema", "importers", "preflight"],
-    });
-    assert.deepEqual(atomicHarness.activation.failed, [], "activation must not fail");
-  }
-  return atomicHarness;
-}
+const getAtomicHarness = makeHarnessGetter();
 
 test("linear-sync importer honors --dry-run and never writes", async () => {
   const harness = await getAtomicHarness();
@@ -579,7 +570,7 @@ test("linear-sync importer honors --dry-run and never writes", async () => {
       options: { team: "ENG", "dry-run": true },
       pmRoot: root,
     });
-    assert.strictEqual((result as any).dryRun, true, "dry-run result must be flagged");
+    assert.strictEqual((result as { dryRun: boolean }).dryRun, true, "dry-run result must be flagged");
     assert.strictEqual(
       itemCount(root),
       0,

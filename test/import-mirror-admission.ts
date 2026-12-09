@@ -1,22 +1,20 @@
+import { mirrorSource, seedMirror } from "./support/linear-fixtures.ts";
+import { writeRevertReport } from "./support/revert-proof.ts";
 /** Exercise import admission against real native data and both physical resource limits. */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { link, mkdir, mkdtemp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { getHistoryPath, locateItem, PmClient } from "@unbrained/pm-cli/sdk";
-import { buildItemPlan, syncLinearIssues, type LinearIssue } from "../index.ts";
+import { getHistoryPath, PmClient } from "@unbrained/pm-cli/sdk";
+import { syncLinearIssues } from "../index.ts";
 
 const base = await mkdtemp(join(tmpdir(), "linear-import-admission-")), root = join(base, "tracker");
 try {
   await mkdir(root);
   const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" }); await pm.init("admission");
-  const issue: LinearIssue = { id: "admission-provider", identifier: "CAP-1", title: "Before", description: "Native body", priority: 2,
-    state: { name: "Queue", type: "unstarted" }, labels: { nodes: [] }, dueDate: null };
-  const plan = buildItemPlan(issue, {});
-  const native = await pm.create({ ...plan, tags: JSON.stringify(plan.tags), unset: ["parent", "goal", "objective", "sprint", "release"] });
-  const id = native.item.id, located = await locateItem(root, id); assert.ok(located);
-  const before = await readFile(located.itemPath), history = await readFile(getHistoryPath(root, id));
+  const issue = mirrorSource("admission-provider", "CAP-1", "Native body");
+  const { id, located, before, history } = await seedMirror(root, pm, issue);
   issue.title = "Preview only";
   const options = { team: "CAP", limit: 1, dryRun: true, forwardOnly: true };
   const fetch = { fetchIssues: async () => [issue] };
@@ -51,6 +49,5 @@ try {
   const report = { sourceSha256: createHash("sha256").update(await readFile(resolve(import.meta.dirname, "../index.ts"))).digest("hex"),
     passed: 4, failed: 0, admittedSmallNativePreview: true, admittedAtEntryLimit: true, refusedEntryOverflow: true, refusedByteOverflow: true,
     maximumEntries: 65536, maximumBytes: 67108864, sourceItemAndHistoryUnchanged: true, gitRequired: false };
-  if (process.argv[2]) await writeFile(process.argv[2], JSON.stringify(report, null, 2) + "\n");
-  process.stdout.write(JSON.stringify(report) + "\n");
+  await writeRevertReport(report);
 } finally { await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); }
