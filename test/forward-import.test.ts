@@ -1,4 +1,5 @@
 import { testTime } from "./support/time.ts";
+import { plainTrackerFixture } from "./support/linear-fixtures.ts";
 import { testDepth } from "./support/depth.ts";
 /** Forward-only imports use SDK-normalized reference states and real non-git interleavings. */
 import assert from "node:assert/strict";
@@ -17,6 +18,13 @@ function provider(index: number): LinearIssue {
     state: { name: "Queue", type: "unstarted" }, labels: { nodes: [{ name: "native" }] } };
 }
 
+/** Seed the coordinator and derive target IDs using the active workspace prefix. */
+async function seedForward(root: string, issues: LinearIssue[]) {
+  const result = await syncLinearIssues({ team: "ENG", limit: 10 }, root, { fetchIssues: async () => issues });
+  const settings = await readSettings(root);
+  return { result, ids: issues.map((issue) => deriveAtomicItemId("ENG", issue.identifier, settings.id_prefix, normalizeItemId)) };
+}
+
 /** Submit the model's portable values through the SDK; unchanged lifecycle state is omitted. */
 async function applyReference(pm: PmClient, id: string, issue: LinearIssue, root: string) {
   const current = (await pm.get(id, { depth: "deep" })).item;
@@ -28,8 +36,7 @@ async function applyReference(pm: PmClient, id: string, issue: LinearIssue, root
 }
 
 test("forward-only title plus close survives a later failure and completed title edits never repeat close", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "linear-forward-")); t.after(() => rm(root, { recursive: true, force: true }));
-  const pm = new PmClient({ pmRoot: root, cwd: root, noExtensions: true, author: "fixture" }); await pm.init("forward");
+  const { root, pm } = await plainTrackerFixture(t, "linear-forward-", "forward");
   const previousPath = process.env.PATH, previousCeiling = process.env.GIT_CEILING_DIRECTORIES;
   process.env.PATH = root; process.env.GIT_CEILING_DIRECTORIES = tmpdir();
   t.after(() => {
@@ -40,10 +47,9 @@ test("forward-only title plus close survives a later failure and completed title
   const codeLinks = join(root, "extensions", "pm-linear", "node_modules", "@unbrained");
   await mkdir(codeLinks, { recursive: true });
   await symlink(join(root, "runtime-code-not-tracker-data"), join(codeLinks, "pm-cli"), "dir");
-  await syncLinearIssues({ team: "ENG", limit: 10 }, root, { fetchIssues: async () => issues });
-  const settings = await readSettings(root); const ids = issues.map((issue) => deriveAtomicItemId("ENG", issue.identifier, settings.id_prefix, normalizeItemId));
-  issues[0].assignee = { name: "Remote Agent", email: null };
-  issues[0].title = "Completed title"; issues[0].state = { name: "Complete", type: "completed" }; issues[1].title = "Later title";
+  const { ids } = await seedForward(root, issues);
+  Object.assign(issues[0], { assignee: { name: "Remote Agent", email: null }, title: "Completed title", state: { name: "Complete", type: "completed" } });
+  Object.assign(issues[1], { title: "Later title" });
   const result = await syncLinearIssues({ team: "ENG", limit: 10, atomic: true, forwardOnly: true }, root, { fetchIssues: async () => issues,
     onEstimateBoundary: async (stage, id) => { if (stage === "before_update" && id === ids[1]) throw new Error("Later item fails"); } });
   assert.equal(result.updated, 1); assert.equal(result.skipped, 1); assert.equal(result.atomic, false);
@@ -53,7 +59,7 @@ test("forward-only title plus close survives a later failure and completed title
   assert.equal((await pm.get(ids[1])).item.title, "[ENG-1] Before 1");
   const before = await readHistoryEntries(getHistoryPath(root, ids[0]), ids[0]);
   assert.ok(before.some((row) => row.op === "close")); assert.ok(before.every((row) => row.op !== "restore"));
-  issues[0].title = "Edit while completed";
+  Object.assign(issues[0], { title: "Edit while completed" });
   const edited = await syncLinearIssues({ team: "ENG", limit: 10, atomic: true, forwardOnly: true }, root, { fetchIssues: async () => issues });
   assert.equal(edited.updated, 2); assert.equal(edited.skipped, 0);
   const after = await readHistoryEntries(getHistoryPath(root, ids[0]), ids[0]);
@@ -72,8 +78,7 @@ test("forward-only seeded 500 multi-item failure and peer schedules converge wit
   const savedCeiling = process.env.GIT_CEILING_DIRECTORIES; process.env.GIT_CEILING_DIRECTORIES = tmpdir();
   t.after(() => { if (savedCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES; else process.env.GIT_CEILING_DIRECTORIES = savedCeiling; });
   const issues = [provider(0), provider(1), provider(2)]; const oldInputs: LinearIssue[][] = [];
-  await syncLinearIssues({ team: "ENG", limit: 10 }, root, { fetchIssues: async () => issues });
-  const settings = await readSettings(root); const ids = issues.map((issue) => deriveAtomicItemId("ENG", issue.identifier, settings.id_prefix, normalizeItemId));
+  const { ids } = await seedForward(root, issues);
   for (const [index, id] of ids.entries()) {
     const plan = buildItemPlan(issues[index], {});
     await model.create({ ...plan, id, tags: JSON.stringify(plan.tags), unset: ["parent", "goal", "objective", "sprint", "release"] });
@@ -138,8 +143,7 @@ test("forward-only seeded 500 multi-item failure and peer schedules converge wit
 });
 
 test("forward-only skipped prerequisite skips all dependent writes using SDK graph semantics", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "linear-forward-deps-")); t.after(() => rm(root, { recursive: true, force: true }));
-  const pm = new PmClient({ pmRoot: root, noExtensions: true, author: "fixture" }); await pm.init("forward");
+  const { root, pm } = await plainTrackerFixture(t, "linear-forward-deps-", "forward");
   const issues = [provider(0), provider(1), provider(2)];
   const initial = await syncLinearIssues({ team: "ENG", limit: 10 }, root, { fetchIssues: async () => issues }); assert.equal(initial.created, 3);
   const settings = await readSettings(root), ids = issues.map((issue) => deriveAtomicItemId("ENG", issue.identifier, settings.id_prefix, normalizeItemId));
@@ -155,8 +159,7 @@ test("forward-only skipped prerequisite skips all dependent writes using SDK gra
 });
 
 test("forward-only imports respect native start admission and retry after a declared blocker completes", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "linear-forward-start-")); t.after(() => rm(root, { recursive: true, force: true }));
-  const pm = new PmClient({ pmRoot: root, cwd: root, noExtensions: true, author: "fixture" }); await pm.init("forward");
+  const { root, pm } = await plainTrackerFixture(t, "linear-forward-start-", "forward");
   const issue = provider(0);
   const initial = await syncLinearIssues({ team: "ENG", limit: 1 }, root, { fetchIssues: async () => [issue] });
   const id = initial.importResults![0].id!;
@@ -179,8 +182,7 @@ test("forward-only imports respect native start admission and retry after a decl
 });
 
 test("forward-only primary terminal roles retain SDK-normalized assignee release on creation and every replay", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "linear-forward-terminal-")); t.after(() => rm(root, { recursive: true, force: true }));
-  const pm = new PmClient({ pmRoot: root, noExtensions: true, author: "fixture" }); await pm.init("forward");
+  const { root, pm } = await plainTrackerFixture(t, "linear-forward-terminal-", "forward");
   const issue = provider(0); issue.state = { name: "Complete", type: "completed" }; issue.assignee = { name: "Remote Agent", email: null };
   const result = await syncLinearIssues({ team: "ENG", limit: 10 }, root, { fetchIssues: async () => [issue] }); assert.equal(result.created, 1);
   const target = result.importResults![0].id!;
@@ -197,8 +199,7 @@ test("forward-only primary terminal roles retain SDK-normalized assignee release
 
 
 test("forward-only native lock conflicts leave peer leases and every field untouched", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "linear-forward-lock-")); t.after(() => rm(root, { recursive: true, force: true }));
-  const pm = new PmClient({ pmRoot: root, noExtensions: true, author: "fixture" }); await pm.init("forward");
+  const { root, pm } = await plainTrackerFixture(t, "linear-forward-lock-", "forward");
   const issue = provider(0); const initial = await syncLinearIssues({ team: "ENG", limit: 10 }, root, { fetchIssues: async () => [issue] });
   const id = initial.importResults![0].id!, before = (await pm.get(id, { depth: "deep" })).item;
   let release: Awaited<ReturnType<typeof acquireLock>> | undefined;

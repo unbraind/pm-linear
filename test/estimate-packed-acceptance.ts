@@ -1,4 +1,6 @@
+import { packedHostModes } from "./support/packed-hosts.ts";
 /** Packed estimate commands across project-local, npm-global, Bun-global, npx and bunx hosts. */
+import { closeServer, onBody, fixtureNetwork, readOnlyQuery, respondJson } from "./support/linear-fixtures.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -43,10 +45,8 @@ let recoveryIssues: LinearIssue[] | undefined;
 let peerWrite: (() => Promise<void>) | undefined;
 let peerError: unknown;
 const server = http.createServer((req, res) => {
-  let raw = ""; req.on("data", (chunk: Buffer) => { raw += chunk.toString(); });
-  req.on("end", async () => {
-    const { query } = JSON.parse(raw) as { query: string };
-    assert.ok(!query.trimStart().startsWith("mutation")); requests++;
+  onBody(req, async (raw) => {
+    const query = readOnlyQuery(raw); requests++;
     if (query.includes("issues(") && peerWrite) {
       const write = peerWrite; peerWrite = undefined;
       try { await write(); } catch (error: unknown) { peerError = error; res.writeHead(500); res.end(); return; }
@@ -57,12 +57,10 @@ const server = http.createServer((req, res) => {
     const data = query.includes("LinearEstimateScale") ? { teams: { nodes: [team] } } : query.includes("LinearSchema") ? {
       teams: { nodes: [{ ...team, cyclesEnabled: false, triageEnabled: false, defaultIssueState: null, states: { nodes: [{ id: "queue", ...issue.state }, { id: "completed", name: "Completed", type: "completed" }], pageInfo } }] }, issueLabels: { nodes: [], pageInfo },
     } : query.includes("viewer") ? { viewer: { id: "reader" } } : query.includes("LinearOwnership") ? { issue: selected } : { issues: { nodes: recoveryIssues?.map((value) => ({ ...value, updatedAt: selected.updatedAt })) ?? [selected], pageInfo } };
-    res.writeHead(200, { "Content-Type": "application/json", Connection: "close" }); res.end(JSON.stringify({ data }));
+    respondJson(res, { data });
   });
 });
-await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-const address = server.address(); assert.ok(address && typeof address !== "string");
-const network = { LINEAR_API_KEY: "synthetic-key", LINEAR_API_BASE_URL: `http://127.0.0.1:${address.port}/graphql` };
+const network = await fixtureNetwork(server);
 try {
   const packed = JSON.parse(await run("npm", ["pack", "--json", "--pack-destination", scratch], resolve(import.meta.dirname, ".."))) as Array<{ filename: string; files: Array<{ path: string }> }>;
   const artifact = join(scratch, packed[0].filename);
@@ -83,13 +81,7 @@ try {
     await run("npm", ["install", "--global", "--prefix", global, "--ignore-scripts", artifact, host]);
     const bunVars = { BUN_INSTALL_GLOBAL_DIR: join(hostRoot, "bun-global"), BUN_INSTALL_BIN: join(hostRoot, "bun-bin") };
     await run("bun", ["add", "--global", "--ignore-scripts", artifact, host], scratch, bunVars);
-    const modes = [
-      { name: "project-local", bin: join(local, "node_modules/.bin/pm"), args: [], vars: {} },
-      { name: "npm-global", bin: join(global, "bin/pm"), args: [], vars: {} },
-      { name: "bun-global", bin: join(bunVars.BUN_INSTALL_BIN, "pm"), args: [], vars: bunVars },
-      { name: "npx", bin: "npm", args: ["exec", "--yes", `--package=${host}`, "--", "pm"], vars: {} },
-      { name: "bunx", bin: "bun", args: ["x", "--package", host, "pm"], vars: bunVars },
-    ];
+    const modes = packedHostModes(local, global, "npm", "bun", host, bunVars);
     for (const mode of modes) {
       const commandsBefore = commandCount;
       const tracker = join(hostRoot, "trackers", mode.name); const pm = new PmClient({ pmRoot: tracker, noExtensions: true, author: "fixture" }); await pm.init("packed");
@@ -333,4 +325,4 @@ fs.rename = async (from, to) => {
   }
   const report = { hostVersions, artifactSha256: digest, modes: results, readOnlyProviderRequests: requests, remoteMutations: 0 };
   if (process.argv[2]) await writeFile(process.argv[2], JSON.stringify(report, null, 2) + "\n");
-} finally { await new Promise<void>((done) => server.close(() => done())); await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); }
+} finally { await closeServer(server); await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); }

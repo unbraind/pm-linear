@@ -1,14 +1,14 @@
+import { onBody, attachFixtureProvider, isolatedTrackerEnv, plainTracker, readNativeDocument, readOnlyQuery } from "./support/linear-fixtures.ts";
 import { testTime } from "./support/time.ts";
 import { testDepth } from "./support/depth.ts";
 /** Literal-value regressions use real SDK state, real imports and no git or pm executable. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import http from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { canonicalDocument, locateItem, normalizeItemId, PmClient, readLocatedItem, readSettings, type ItemMetadata } from "@unbrained/pm-cli/sdk";
+import { canonicalDocument, normalizeItemId, readSettings, type ItemMetadata } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { buildAtomicImportMutations, buildItemPlan, importLinearForwardOnly, LinearImportRefusal, previewLinearOwnership, syncLinearIssues, type LinearIssue, type LinearOwnershipSnapshot } from "../index.ts";
 
@@ -22,17 +22,14 @@ function provider(): LinearIssue & { updatedAt: string } {
 
 /** Isolated tracker plus bounded provider fixture; PATH contains neither git nor pm. */
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "linear-literal-"));
-  const pm = new PmClient({ pmRoot: root, cwd: root, noExtensions: true, author: "fixture" });
-  await pm.init("literal");
+  const { root, pm } = await plainTracker("linear-literal-", "literal");
   const state = { issue: provider(), requests: 0 };
   const plan = buildItemPlan(state.issue, {});
   const created = await pm.create({ ...plan, tags: "[]", unset: ["parent", "goal", "objective", "sprint", "release"], createMode: "progressive" });
   const id = created.item.id;
   const server = http.createServer((req, res) => {
-    let raw = ""; req.on("data", (chunk: Buffer) => { raw += chunk.toString(); });
-    req.on("end", () => {
-      const { query } = JSON.parse(raw) as { query: string }; assert.ok(!query.trimStart().startsWith("mutation")); state.requests++;
+    onBody(req, (raw) => {
+      const query = readOnlyQuery(raw); state.requests++;
       res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
       const pageInfo = { hasNextPage: false, endCursor: null };
       const data = query.includes("LinearSchema") ? {
@@ -43,22 +40,12 @@ async function fixture(t: TestContext) {
       res.end(JSON.stringify({ data }));
     });
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const addr = server.address(); assert.ok(addr && typeof addr !== "string");
-  const changes = { LINEAR_API_KEY: "synthetic-key", LINEAR_API_BASE_URL: `http://127.0.0.1:${addr.port}/graphql`, PATH: root, GIT_CEILING_DIRECTORIES: tmpdir() };
-  const saved = Object.fromEntries(Object.keys(changes).map((key) => [key, process.env[key]])); Object.assign(process.env, changes);
-  t.after(async () => {
-    for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
-    await new Promise<void>((done) => server.close(() => done())); await rm(root, { recursive: true, force: true });
-  });
+  await attachFixtureProvider(t, server, isolatedTrackerEnv(root), () => rm(root, { recursive: true, force: true }));
   return { root, pm, state, id };
 }
 
 /** Read native documents back through the SDK, never through a handwritten normalizer. */
-async function document(root: string, id: string) {
-  const located = await locateItem(root, id); assert.ok(located);
-  return (await readLocatedItem(located, { schema: (await readSettings(root)).schema })).document;
-}
+const document = readNativeDocument;
 
 /** Refusals identify the field without exposing provider data, and never claim success. */
 function refused(field: string) {
@@ -167,10 +154,13 @@ test("literal class: 500 seeded imports round-trip literal values and agree with
       await assert.rejects(previewLinearOwnership({ item: id }, root), refused(unsupported));
       assert.deepEqual(await document(root, id), beforeRefusal);
     }
-    state.issue.description = bodies[Math.floor(random() * bodies.length)];
-    state.issue.assignee = { name: assignees[Math.floor(random() * assignees.length)], email: null };
-    state.issue.priority = Math.floor(random() * 5);
-    state.issue.labels = { nodes: [{ name: `sequence-${sequence}` }, { name: ["none", "null", "-", "@file", "--", "a,b"][sequence % 6] }], pageInfo: { hasNextPage: false } } as LinearIssue["labels"];
+    state.issue = {
+      ...state.issue,
+      description: bodies[Math.floor(random() * bodies.length)],
+      assignee: { name: assignees[Math.floor(random() * assignees.length)], email: null },
+      priority: Math.floor(random() * 5),
+      labels: { nodes: [{ name: `sequence-${sequence}` }, { name: ["none", "null", "-", "@file", "--", "a,b"][sequence % 6] }], pageInfo: { hasNextPage: false } } as LinearIssue["labels"],
+    };
     const before = await document(root, id);
     const plan = buildItemPlan(state.issue, {});
     const result = await syncLinearIssues({ team: "LIT", limit: 1, atomic, forwardOnly: true }, root, { fetchIssues: async () => [state.issue] });

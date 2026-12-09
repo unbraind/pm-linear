@@ -376,6 +376,13 @@ test("buildImportRequestPlan wires --state into the server-side filter", () => {
   assert.ok(!blank.query.includes("$state"), "blank state adds no clause");
 });
 
+/** Inspect the GraphQL input object for an offline mutation plan. */
+function mutationInput(plan: ReturnType<typeof buildExportMutationPlan>): Record<string, unknown> {
+  const { input } = plan.variables;
+  assert.ok(input && typeof input === "object");
+  return input as Record<string, unknown>;
+}
+
 const SAMPLE_ISSUE = {
   id: "lin-1",
   identifier: "ENG-1",
@@ -392,7 +399,7 @@ const SAMPLE_ISSUE = {
 };
 
 test("buildItemPlan maps a Linear issue to resolved pm fields", () => {
-  const plan = buildItemPlan(SAMPLE_ISSUE as any, {});
+  const plan = buildItemPlan(SAMPLE_ISSUE, {});
   assert.equal(plan.title, "[ENG-1] Fix login");
   assert.equal(plan.body, "details");
   assert.equal(plan.status, "in_progress");
@@ -404,13 +411,13 @@ test("buildItemPlan maps a Linear issue to resolved pm fields", () => {
 
 test("buildItemPlan honors --map field suppression and status-map", () => {
   const fieldMap = parseFieldMap("identifier=ignore,priority=ignore,labels=ignore");
-  const plan = buildItemPlan(SAMPLE_ISSUE as any, {}, fieldMap);
+  const plan = buildItemPlan(SAMPLE_ISSUE, {}, fieldMap);
   assert.equal(plan.title, "Fix login", "identifier prefix dropped");
   assert.equal(plan.priority, 3, "priority suppressed -> default medium");
   assert.deepEqual(plan.tags, ["estimate:5", "customer:Acme"], "labels suppressed independently");
   // status-map still wins for status
   const statusMap = parseStatusMap("In Progress=blocked");
-  const plan2 = buildItemPlan(SAMPLE_ISSUE as any, statusMap);
+  const plan2 = buildItemPlan(SAMPLE_ISSUE, statusMap);
   assert.equal(plan2.status, "blocked");
 });
 
@@ -421,9 +428,9 @@ test("buildExportMutationPlan: linked item -> issueUpdate, fresh -> issueCreate"
   );
   assert.equal(linked.action, "update");
   assert.ok(linked.mutation.includes("issueUpdate"));
-  assert.equal((linked.variables as any).id, "lin-9");
+  assert.equal(linked.variables.id, "lin-9");
   assert.equal(linked.targetStateName, "In Progress");
-  assert.equal(((linked.variables as any).input).stateName, "In Progress");
+  assert.equal((mutationInput(linked)).stateName, "In Progress");
 
   const fresh = buildExportMutationPlan(
     { title: "New", description: "", pmStatus: "open", alreadyInLinear: false },
@@ -432,7 +439,7 @@ test("buildExportMutationPlan: linked item -> issueUpdate, fresh -> issueCreate"
   );
   assert.equal(fresh.action, "create");
   assert.ok(fresh.mutation.includes("issueCreate"));
-  assert.equal(((fresh.variables as any).input).teamId, "<resolved-id-for-ENG>");
+  assert.equal((mutationInput(fresh)).teamId, "<resolved-id-for-ENG>");
   assert.equal(fresh.targetStateName, "Todo");
 });
 
@@ -500,7 +507,7 @@ test("buildExportMutationPlan now includes priority, labels (labelIds + labelNam
     {},
     "eng"
   );
-  const input = (fresh.variables as any).input;
+  const input = mutationInput(fresh);
   assert.equal(input.priority, 1, "priority present in create input");
   assert.deepEqual(input.labelNames, ["bug", "urgent"], "label names passed through");
   assert.ok(Array.isArray(input.labelIds) && input.labelIds.length === 2, "labelIds placeholder present");
@@ -521,7 +528,7 @@ test("buildExportMutationPlan now includes priority, labels (labelIds + labelNam
     },
     {}
   );
-  const upInput = (linked.variables as any).input;
+  const upInput = mutationInput(linked);
   assert.equal(upInput.priority, 3);
   assert.deepEqual(upInput.labelNames, ["feature"]);
   assert.equal(upInput.dueDate, "2026-11-02");
@@ -533,7 +540,7 @@ test("buildExportMutationPlan now includes priority, labels (labelIds + labelNam
     {},
     "eng"
   );
-  const minInput = (minimal.variables as any).input;
+  const minInput = mutationInput(minimal);
   assert.equal(minInput.priority, 0, "priority 0 still present");
   assert.ok(!("labelIds" in minInput), "no labelIds when no labels");
   assert.ok(!("labelNames" in minInput), "no labelNames when no labels");
@@ -573,20 +580,20 @@ test("resolveProjectTag maps, passes through, and ignores per spec", () => {
 test("buildItemPlan appends the project tag (additive, de-duplicated)", () => {
   const issueWithProject = { ...SAMPLE_ISSUE, project: { name: "Mobile App" } };
   // passthrough adds the verbatim project name on top of label tags
-  const plan = buildItemPlan(issueWithProject as any, {}, {}, parseProjectMap(""));
+  const plan = buildItemPlan(issueWithProject, {}, {}, parseProjectMap(""));
   assert.deepEqual(plan.tags, ["bug", "p0", "Mobile App", "estimate:5", "customer:Acme"]);
 
   // explicit remap
-  const plan2 = buildItemPlan(issueWithProject as any, {}, {}, parseProjectMap("Mobile App=mobile"));
+  const plan2 = buildItemPlan(issueWithProject, {}, {}, parseProjectMap("Mobile App=mobile"));
   assert.deepEqual(plan2.tags, ["bug", "p0", "mobile", "estimate:5", "customer:Acme"]);
 
   // disabled => unchanged (existing behavior)
-  const plan3 = buildItemPlan(issueWithProject as any, {});
+  const plan3 = buildItemPlan(issueWithProject, {});
   assert.deepEqual(plan3.tags, ["bug", "p0", "estimate:5", "customer:Acme"]);
 
   // de-dup: a project tag equal to an existing label is not duplicated
   const issueDup = { ...SAMPLE_ISSUE, project: { name: "bug" } };
-  const plan4 = buildItemPlan(issueDup as any, {}, {}, parseProjectMap(""));
+  const plan4 = buildItemPlan(issueDup, {}, {}, parseProjectMap(""));
   assert.deepEqual(plan4.tags, ["bug", "p0", "estimate:5", "customer:Acme"]);
 });
 
@@ -608,7 +615,7 @@ test("status-map export preview preserves original Linear state-name casing", ()
     "eng"
   );
   assert.equal(plan.targetStateName, "Backlog");
-  assert.equal((plan.variables as any).input.stateName, "Backlog");
+  assert.equal(mutationInput(plan).stateName, "Backlog");
 
   // Default map (no --status-map) still yields the canonical "Todo"/"In Progress".
   assert.equal(resolveLinearStateName("open", {}), "Todo");
@@ -633,7 +640,7 @@ test("buildItemPlan persists assignee (email preferred) and cycle as a tag", () 
     assignee: { name: "Ada Lovelace", email: "ada@acme.com" },
     cycle: { name: "Sprint 7" },
   };
-  const plan = buildItemPlan(issue as any, {});
+  const plan = buildItemPlan(issue, {});
   assert.equal(plan.assignee, "ada@acme.com", "email preferred over name");
   assert.ok(plan.tags.includes("cycle:Sprint 7"), "cycle persisted as a namespaced tag");
   // label tags preserved alongside the cycle tag
@@ -641,7 +648,7 @@ test("buildItemPlan persists assignee (email preferred) and cycle as a tag", () 
 
   // Falls back to the display name when there is no email.
   const nameOnly = buildItemPlan(
-    { ...SAMPLE_ISSUE, assignee: { name: "Grace Hopper", email: null }, cycle: null } as any,
+    { ...SAMPLE_ISSUE, assignee: { name: "Grace Hopper", email: null }, cycle: null },
     {}
   );
   assert.equal(nameOnly.assignee, "Grace Hopper");
@@ -650,7 +657,7 @@ test("buildItemPlan persists assignee (email preferred) and cycle as a tag", () 
 
 test("buildItemPlan: unassigned issue and no cycle => no assignee, no cycle tag", () => {
   const plan = buildItemPlan(
-    { ...SAMPLE_ISSUE, assignee: null, cycle: null } as any,
+    { ...SAMPLE_ISSUE, assignee: null, cycle: null },
     {}
   );
   assert.equal(plan.assignee, undefined);
@@ -665,19 +672,19 @@ test("buildItemPlan: --map suppresses assignee, labels, estimate, and customer i
     estimate: 8,
     customer: { name: "Globex" },
   };
-  const noAssignee = buildItemPlan(issue as any, {}, parseFieldMap("assignee=ignore"));
+  const noAssignee = buildItemPlan(issue, {}, parseFieldMap("assignee=ignore"));
   assert.equal(noAssignee.assignee, undefined, "assignee suppressed");
   assert.ok(noAssignee.tags.includes("cycle:Sprint 7"), "cycle still tagged");
   assert.ok(noAssignee.tags.includes("estimate:8"), "estimate still tagged");
   assert.ok(noAssignee.tags.includes("customer:Globex"), "customer still tagged");
 
   // labels=ignore drops ALL tags (including the cycle tag, which is tag-encoded).
-  const noLabels = buildItemPlan(issue as any, {}, parseFieldMap("labels=ignore"));
+  const noLabels = buildItemPlan(issue, {}, parseFieldMap("labels=ignore"));
   assert.deepEqual(noLabels.tags, ["estimate:8", "customer:Globex"]);
   assert.equal(noLabels.assignee, "ada@acme.com", "assignee unaffected by labels=ignore");
 
   const noEstimateCustomer = buildItemPlan(
-    issue as any,
+    issue,
     {},
     parseFieldMap("estimate=ignore,customer=ignore")
   );
@@ -691,7 +698,7 @@ test("buildItemPlan: cycle tag is de-duplicated against an identical label", () 
     labels: { nodes: [{ name: "cycle:Sprint 7" }] },
     cycle: { name: "Sprint 7" },
   };
-  const plan = buildItemPlan(issue as any, {});
+  const plan = buildItemPlan(issue, {});
   const cycleTags = plan.tags.filter((t) => t === "cycle:Sprint 7");
   assert.equal(cycleTags.length, 1, "cycle tag not duplicated");
 });
@@ -781,7 +788,7 @@ test("buildExportMutationPlan includes estimate + cycleId placeholder (create + 
     {},
     "eng"
   );
-  const input = (fresh.variables as any).input;
+  const input = mutationInput(fresh);
   assert.equal(input.estimate, 5, "estimate present in create input");
   assert.equal(input.cycleName, "Q3", "cycle name carried in offline plan");
   assert.ok(String(input.cycleId).includes("Q3"), "cycleId placeholder names the cycle");
@@ -798,7 +805,7 @@ test("buildExportMutationPlan includes estimate + cycleId placeholder (create + 
     },
     {}
   );
-  const up = (linked.variables as any).input;
+  const up = mutationInput(linked);
   assert.equal(up.estimate, 0, "estimate 0 still present (valid explicit value)");
   assert.ok(String(up.cycleId).includes("Sprint 7"));
 });
@@ -810,7 +817,7 @@ test("applyPushDynamicFields sets estimate + resolved cycleId from a mocked map"
   const warnings: string[] = [];
   applyPushDynamicFields(
     input,
-    { title: "x", description: "", estimate: 5, cycleName: "Q3", alreadyInLinear: false } as any,
+    { title: "x", description: "", estimate: 5, cycleName: "Q3", alreadyInLinear: false },
     cyclesByName,
     (m: string) => warnings.push(m)
   );
@@ -826,7 +833,7 @@ test("applyPushDynamicFields skips an unresolvable cycle without throwing, warns
   assert.doesNotThrow(() =>
     applyPushDynamicFields(
       a,
-      { title: "x", description: "", cycleName: "Ghost", alreadyInLinear: false } as any,
+      { title: "x", description: "", cycleName: "Ghost", alreadyInLinear: false },
       {},
       (m: string) => warnings.push(m)
     )
@@ -838,7 +845,7 @@ test("applyPushDynamicFields skips an unresolvable cycle without throwing, warns
   const b: Record<string, unknown> = {};
   applyPushDynamicFields(
     b,
-    { title: "y", description: "", cycleName: "AlsoGhost", alreadyInLinear: false } as any,
+    { title: "y", description: "", cycleName: "AlsoGhost", alreadyInLinear: false },
     {},
     (m: string) => warnings.push(m)
   );

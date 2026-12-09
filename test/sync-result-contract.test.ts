@@ -1,14 +1,17 @@
+import {
+  attachFixtureProvider,
+  plainTrackerFixture,
+  schemaPage,
+  readOnlyServer,
+  completePage,
+  activateLinearHarness,
+} from "./support/linear-fixtures.ts";
 import { testDepth } from "./support/depth.ts";
 /** Public fetched-payload contracts and optional assignment effects use real non-git SDK trackers. */
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import http from "node:http";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { PmClient } from "@unbrained/pm-cli/sdk";
-import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension, { syncLinearIssues, importLinearForwardOnly, parseProvenance, type LinearIssue, type SyncResult } from "../index.ts";
+import { readFile } from "node:fs/promises";
+import { syncLinearIssues, importLinearForwardOnly, parseProvenance, type LinearIssue, type SyncResult } from "../index.ts";
 
 const team = { id: "contract-team", key: "ENG", issueEstimationType: "fibonacci", issueEstimationAllowZero: true, issueEstimationExtended: false };
 /** Every selected provider field deliberately retains raw whitespace, casing and CRLF. */
@@ -19,14 +22,7 @@ function provider(id: string, scaled: boolean): LinearIssue {
     assignee: { name: "Provider Agent", email: "provider@example.invalid" }, project: { name: " Project " }, customer: { name: " Customer " }, url: `https://linear.app/issue/ENG-${id}` };
 }
 /** Keep source state outside git and expose no git executable to any tested import path. */
-async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "linear-contract-"));
-  const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" }); await pm.init("contract");
-  const previous = { PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES };
-  process.env.PATH = root; process.env.GIT_CEILING_DIRECTORIES = tmpdir();
-  t.after(async () => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } await rm(root, { recursive: true, force: true }); });
-  return { root, pm };
-}
+const fixture = (t: TestContext) => plainTrackerFixture(t, "linear-contract-", "contract", true);
 
 test("sync fetched issue contract survives every mode, filter, replay and failed target", async (t) => {
   const { root, pm } = await fixture(t);
@@ -68,20 +64,13 @@ test("assignment clearing and compact receipts agree across payload families, SD
   await pm.update(reference.item.id, { unset: ["parent", "assignee", "goal", "objective", "sprint", "release"] });
   const cleared = (await pm.get(reference.item.id, { depth: "deep" })).item.assignee;
   const wire = { issue: provider("assignment", false) };
-  const server = http.createServer((req, res) => {
-    let raw = ""; req.on("data", (chunk: Buffer) => { raw += chunk.toString(); }); req.on("end", () => {
-      const { query } = JSON.parse(raw) as { query: string }; assert.ok(!query.trimStart().startsWith("mutation"));
-      const pageInfo = { hasNextPage: false, endCursor: null };
-      const data = query.includes("LinearSchema") ? { teams: { nodes: [{ ...team, cyclesEnabled: false, triageEnabled: false, defaultIssueState: null, states: { nodes: [{ id: "queue", ...wire.issue.state }], pageInfo } }] }, issueLabels: { nodes: [], pageInfo } }
-        : query.includes("viewer") ? { viewer: { id: "reader" } } : { issues: { nodes: [wire.issue], pageInfo } };
-      res.writeHead(200, { "Content-Type": "application/json", Connection: "close" }); res.end(JSON.stringify({ data }));
-    });
+  const server = readOnlyServer((query) => {
+    const data = query.includes("LinearSchema") ? schemaPage(team, [{ id: "queue", ...wire.issue.state }])
+      : query.includes("viewer") ? { viewer: { id: "reader" } } : { issues: { nodes: [wire.issue], pageInfo: completePage } };
+    return { data };
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done)); const address = server.address(); assert.ok(address && typeof address !== "string");
-  const saved = { LINEAR_API_KEY: process.env.LINEAR_API_KEY, LINEAR_API_BASE_URL: process.env.LINEAR_API_BASE_URL };
-  process.env.LINEAR_API_KEY = "synthetic-key"; process.env.LINEAR_API_BASE_URL = `http://127.0.0.1:${address.port}/graphql`;
-  t.after(async () => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } await new Promise<void>((done) => server.close(() => done())); });
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  await attachFixtureProvider(t, server);
+  const harness = await activateLinearHarness();
   for (const scaled of [false, true]) for (const atomic of [false, true]) for (const route of ["sdk", "sync", "linear", "linear-sync"]) for (const json of route === "sdk" ? [true] : [true, false]) {
     wire.issue = provider("assignment", scaled);
     await syncLinearIssues({ team: "ENG", limit: 1 }, root, { fetchIssues: async () => [wire.issue] });

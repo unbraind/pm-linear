@@ -1,3 +1,4 @@
+import { mirrorSource, seedMirror } from "./support/linear-fixtures.ts";
 import { testTime } from "./support/time.ts";
 /** Import mirrors admit legitimate native audit corpora while observation budgets and source safety remain enforced. */
 import assert from "node:assert/strict";
@@ -5,8 +6,8 @@ import test from "node:test";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getHistoryPath, locateItem, PmClient } from "@unbrained/pm-cli/sdk";
-import { buildItemPlan, previewLinearOwnership, syncLinearIssues, type LinearIssue } from "../index.ts";
+import { getHistoryPath, PmClient } from "@unbrained/pm-cli/sdk";
+import { previewLinearOwnership, syncLinearIssues } from "../index.ts";
 
 test("import mirror policy preserves preview/apply parity above the observational entry limit", { timeout: testTime(1200000) }, async (t) => {
   const savedKey = process.env.LINEAR_API_KEY; delete process.env.LINEAR_API_KEY;
@@ -15,16 +16,8 @@ test("import mirror policy preserves preview/apply parity above the observationa
   t.after(() => rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }));
   await mkdir(root);
   const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" }); await pm.init("isolation");
-  const issue: LinearIssue = { id: "archive-provider", identifier: "ARCHIVE-1", title: "Before", description: "Before", priority: 2,
-    state: { name: "Queue", type: "unstarted" }, labels: { nodes: [] }, dueDate: null };
-  const plan = buildItemPlan(issue, {});
-  const native = await pm.create({ ...plan, tags: JSON.stringify(plan.tags), unset: ["parent", "goal", "objective", "sprint", "release"] });
-  const id = native.item.id, located = await locateItem(root, id); assert.ok(located);
-  const archive = join(root, "audit-archive"); await mkdir(archive);
-  // These regular persisted audit files are independent of the one active item.
-  // Native 10,002-item trackers likewise exceed 20,000 item/history entries.
-  for (let index = 0; index < 20001; index += 2) await Promise.all([index, index + 1].map((entry) => writeFile(join(archive, `event-${entry}.json`), '{"legacyAudit":true}\n')));
-  const before = await readFile(located.itemPath), history = await readFile(getHistoryPath(root, id));
+  const issue = mirrorSource("archive-provider", "ARCHIVE-1", "Before");
+  const { id, located, before, history } = await seedMirror(root, pm, issue);
   await assert.rejects(previewLinearOwnership({ item: id }, root), (error: unknown) => {
     assert.ok(error instanceof Error && "code" in error); assert.equal(error.code, "local_read_failed", "read-only observation keeps its 20,000-entry boundary"); return true;
   });

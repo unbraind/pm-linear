@@ -1,13 +1,12 @@
 /** Schema negotiation exercises real SDK trackers and the HTTP wire without git. */
+import { onBody, attachFixtureProvider, isolatedTrackerEnv, plainTracker } from "./support/linear-fixtures.ts";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { PmClient } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { LinearSourceRefusal, LinearSchemaRefusal, negotiateLinearSchema, syncLinearIssues, resolveStatus, type LinearSchemaReport } from "../index.ts";
 
@@ -28,9 +27,7 @@ function metadata() {
 
 /** Real tracker and network responder; a missing git executable proves portability. */
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "linear-schema-"));
-  const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" });
-  await pm.init("schema-fixture");
+  const { root, pm } = await plainTracker("linear-schema-", "schema-fixture");
   await pm.create({ title: "Existing local context", id: "existing", createMode: "progressive" });
   const requests: Array<{ query: string; variables: Record<string, unknown> }> = [];
   const state = {
@@ -42,9 +39,7 @@ async function fixture(t: TestContext) {
     onRequest: undefined as ((query: string, variables: Record<string, unknown>) => void) | undefined,
   };
   const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (chunk: Buffer) => { raw += chunk.toString(); });
-    req.on("end", () => {
+    onBody(req, (raw) => {
       const request = JSON.parse(raw) as { query: string; variables: Record<string, unknown> };
       requests.push(request);
       state.onRequest?.(request.query, request.variables);
@@ -54,22 +49,7 @@ async function fixture(t: TestContext) {
         : { data: { issues: { nodes: state.issues, pageInfo: { hasNextPage: false, endCursor: null } } } }));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const changes: Record<string, string> = {
-    LINEAR_API_KEY: "synthetic-key", LINEAR_API_BASE_URL: `http://127.0.0.1:${address.port}/graphql`,
-    GIT_CEILING_DIRECTORIES: tmpdir(), PATH: root,
-  };
-  const saved = Object.fromEntries(Object.keys(changes).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, changes);
-  t.after(async () => {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key]; else process.env[key] = value;
-    }
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await rm(root, { recursive: true, force: true });
-  });
+  await attachFixtureProvider(t, server, isolatedTrackerEnv(root), () => rm(root, { recursive: true, force: true }));
   return { root, pm, state, requests };
 }
 

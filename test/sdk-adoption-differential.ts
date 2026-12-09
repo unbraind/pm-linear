@@ -1,4 +1,5 @@
 /** Compare built modules against immutable public tracker snapshots. */
+import { closeServer, getPort, listen, onBody } from "./support/linear-fixtures.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
@@ -13,6 +14,7 @@ const [baselinePath, ...trackerPaths] = process.argv.slice(2);
 assert.ok(baselinePath && trackerPaths.length > 0,
   "Usage: node test/sdk-adoption-differential.ts BASELINE_MODULE READ_ONLY_TRACKER...");
 const baselineModule = resolve(baselinePath);
+// eslint-disable-next-line no-restricted-syntax -- The caller supplies the path to the historical module under comparison.
 const baseline = await import(pathToFileURL(baselineModule).href) as typeof candidate;
 const trackers = trackerPaths.map((root) => resolve(root));
 for (const root of trackers) {
@@ -52,20 +54,17 @@ const metadata = {
 };
 let requests = 0;
 const server = http.createServer((req, res) => {
-  let body = "";
-  req.on("data", (chunk: Buffer) => { body += chunk.toString(); });
-  req.on("end", () => {
+  onBody(req, (body) => {
     assert.ok(!body.includes("mutation"));
     requests++;
     res.writeHead(200, { "Content-Type": "application/json", "Connection": "close" });
     res.end(JSON.stringify({ data: metadata }));
   });
 });
-await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-const address = server.address();
-assert.ok(address && typeof address !== "string");
+await listen(server);
+const port = getPort(server);
 process.env.LINEAR_API_KEY = "synthetic-key";
-process.env.LINEAR_API_BASE_URL = `http://127.0.0.1:${address.port}/graphql`;
+process.env.LINEAR_API_BASE_URL = `http://127.0.0.1:${port}/graphql`;
 process.env.GIT_CEILING_DIRECTORIES = trackers.map((root) => dirname(dirname(root))).join(delimiter);
 process.env.PATH = "";
 const results = [];
@@ -123,5 +122,5 @@ try {
     runtimeIdentical: baselineBytes.equals(candidateBytes),
   }, null, 2));
 } finally {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await closeServer(server);
 }

@@ -1,19 +1,10 @@
 /** Prove forward retry, foreign identity, revision and host-contract regressions in disposable copies. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { checkoutState } from "./checkout-state.ts";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { withRevertWorkspace, proveSourceReverts, writeRevertReport, revertEnvironment, runRevertTests, assertFixed } from "./support/revert-proof.ts";
 
-const source = resolve(import.meta.dirname, "..");
-const checkoutBefore = checkoutState(source);
-const scratch = await mkdtemp(join(tmpdir(), "linear-recovery-revert-"));
-try {
-  await mkdir(join(scratch, "test"));
-  await cp(join(source, "test/native-reference.ts"), join(scratch, "test/native-reference.ts"));
-  for (const file of ["test/estimate-units.test.ts", "test/smoke.test.ts", "manifest.json", "package.json", "package-lock.json"]) await cp(join(source, file), join(scratch, file));
-  await symlink(join(source, "node_modules"), join(scratch, "node_modules"), "dir");
+await withRevertWorkspace("linear-recovery-revert-", ["test/native-reference.ts", "test/estimate-units.test.ts", "test/smoke.test.ts", "manifest.json", "package.json", "package-lock.json"], async (source, scratch, checkoutUnchanged) => {
   const original = await readFile(join(source, "index.ts"), "utf8");
   const mutants = [
     { name: "deleted identities are adopted without explicit native restore", pattern: "historical and malformed deletion", failure: "AssertionError",
@@ -40,17 +31,9 @@ try {
       before: "const before = await observeEstimateCandidate(pmRoot, id);",
       after: 'if (id.length > 128) throw new LinearEstimateRefusal("estimate_input_invalid", "Keep SDK-native identities within their native domain."); const before = await observeEstimateCandidate(pmRoot, id);' },
   ];
-  const variables = { PATH: process.env.PATH ?? "", HOME: scratch, NPM_CONFIG_USERCONFIG: "/dev/null", GIT_CEILING_DIRECTORIES: tmpdir() };
-  const results = [];
-  for (const mutant of mutants) {
-    assert.ok(original.includes(mutant.before), mutant.name);
-    await writeFile(join(scratch, "index.ts"), original.replace(mutant.before, mutant.after));
-    const run = spawnSync(process.execPath, ["--test", "--test-concurrency=1", `--test-name-pattern=${mutant.pattern}`, "test/estimate-units.test.ts"],
-      { cwd: scratch, encoding: "utf8", env: variables, timeout: 600000 });
-    assert.equal(run.status, 1, `${mutant.name}: behavioral revert must fail`);
-    assert.ok((run.stdout + run.stderr).toLowerCase().includes(mutant.failure.toLowerCase()), `${mutant.name}: wrong failure`);
-    results.push({ revertedBehavior: mutant.name, passed: 0, failed: 1 });
-  }
+  const variables = revertEnvironment(scratch);
+  await writeFile(join(scratch, "index.ts"), original);
+  const results = await proveSourceReverts(scratch, mutants.map((m) => ({ ...m, failure: new RegExp(m.failure, "i") })), ["test/estimate-units.test.ts"]);
   await writeFile(join(scratch, "index.ts"), original);
   for (const file of ["manifest.json", "package.json", "package-lock.json"]) {
     const value = JSON.parse(await readFile(join(scratch, file), "utf8")) as {
@@ -62,17 +45,12 @@ try {
     else value.packages![""].peerDependencies["@unbrained/pm-cli"] = ">=2026.10.4";
     await writeFile(join(scratch, file), JSON.stringify(value));
   }
-  const floor = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-name-pattern=declared host minimum", "test/smoke.test.ts"],
-    { cwd: scratch, encoding: "utf8", env: variables, timeout: 600000 });
+  const floor = runRevertTests(scratch, variables, ["test/smoke.test.ts"], "declared host minimum");
   assert.equal(floor.status, 1); assert.ok((floor.stdout + floor.stderr).includes("the declared minimum must include guarded schema loading"));
   results.push({ revertedBehavior: "npm, manifest and lock permit the unsupported old host", passed: 0, failed: 1 });
-  const fixed = spawnSync(process.execPath, ["--test", "--test-concurrency=1", "--test-name-pattern=forward create lineages|forward retry revalidates|historical and malformed deletion|a peer revision cannot|missing planning revisions|estimate ignore mappings|forward producers and validators|declared host minimum", "test/estimate-units.test.ts", "test/smoke.test.ts"],
-    { cwd: source, encoding: "utf8", env: variables, timeout: 600000 });
-  assert.equal(fixed.status, 0, "Unmodified production implementation must pass");
-  assert.match(fixed.stdout, /tests 8/);
-  const reviewedCheckoutMutated = checkoutState(source) !== checkoutBefore;
-  assert.equal(reviewedCheckoutMutated, false, "The harness must not change the reviewed checkout.");
+  const fixed = runRevertTests(source, variables, ["test/estimate-units.test.ts", "test/smoke.test.ts"], "forward create lineages|forward retry revalidates|historical and malformed deletion|a peer revision cannot|missing planning revisions|estimate ignore mappings|forward producers and validators|declared host minimum");
+  assertFixed(fixed, 8);
+  const reviewedCheckoutMutated = checkoutUnchanged();
   const report = { reverted: results, fixed: { passed: 8, failed: 0 }, reviewedCheckoutMutated };
-  if (process.argv[2]) await writeFile(process.argv[2], JSON.stringify(report, null, 2) + "\n");
-  process.stdout.write(JSON.stringify(report) + "\n");
-} finally { await rm(scratch, { recursive: true, force: true }); }
+  await writeRevertReport(report);
+});

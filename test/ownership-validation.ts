@@ -1,4 +1,5 @@
 /** Public-corpus acceptance with declared synthetic provider/link overlays and immutable read phases. */
+import { closeServer, getPort, listen, onBody, respondJson } from "./support/linear-fixtures.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import http from "node:http";
@@ -44,17 +45,15 @@ const provider: LinearIssue & { updatedAt: string } = {
   url: "https://linear.app/issue/AUDIT-1", updatedAt: "2026-10-27T00:00:00Z",
 };
 const server = http.createServer((req, res) => {
-  let body = ""; req.on("data", (chunk: Buffer) => { body += chunk.toString(); });
-  req.on("end", () => {
+  onBody(req, (body) => {
     assert.ok(!body.includes("mutation")); requests++;
-    res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
-    res.end(JSON.stringify({ data: { issue: provider } }));
+    respondJson(res, { data: { issue: provider } });
   });
 });
-await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-const addr = server.address(); assert.ok(addr && typeof addr !== "string");
+await listen(server);
+const port = getPort(server);
 process.env.LINEAR_API_KEY = "synthetic-key";
-process.env.LINEAR_API_BASE_URL = `http://127.0.0.1:${addr.port}/graphql`;
+process.env.LINEAR_API_BASE_URL = `http://127.0.0.1:${port}/graphql`;
 process.env.GIT_CEILING_DIRECTORIES = tmpdir();
 process.env.PATH = "";
 try {
@@ -91,6 +90,6 @@ try {
     fields: report.fields.length, disjoint: report.disjoint, counts: report.counts, sameFieldConflicts: conflicts.counts.conflicts,
     requests, jsonBytes: Buffer.byteLength(JSON.stringify(report)), elapsedMs, originalSha256: before, originalUnchanged: true, derivedUnchangedDuringPreviews: true }, null, 2)}\n`);
 } finally {
-  await new Promise<void>((done) => server.close(() => done()));
+  await closeServer(server);
   await modes(scratch, true); await rm(scratch, { recursive: true, force: true });
 }

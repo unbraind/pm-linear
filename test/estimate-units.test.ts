@@ -1,3 +1,13 @@
+import {
+  attachFixtureProvider,
+  plainTrackerFixture,
+  schemaPage,
+  readOnlyServer,
+  completePage,
+  selectIssue,
+  activateLinearHarness,
+  findImported,
+} from "./support/linear-fixtures.ts";
 import { testTime } from "./support/time.ts";
 import { testDepth } from "./support/depth.ts";
 /** Unit provenance, real SDK persistence, replay and revision interleavings in non-git trackers. */
@@ -6,12 +16,25 @@ import test, { type TestContext } from "node:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import http from "node:http";
 import { PmClient, readSettings, normalizeItemId, getHistoryPath, readHistoryEntries, parseTags, toNonEmptyImportString, verifyHistoryEntries, getItemAt, runWithActiveExtensions } from "@unbrained/pm-cli/sdk";
-import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
-import extension, { encodeLinearEstimate, readLinearEstimate, linearEstimateScaleRevision, inspectLinearEstimates, syncLinearIssues, buildItemPlan, itemToLinearPayload, buildProvenance, deriveAtomicItemId, LinearEstimateRefusal,
+import {
+  encodeLinearEstimate,
+  readLinearEstimate,
+  linearEstimateScaleRevision,
+  inspectLinearEstimates,
+  syncLinearIssues,
+  buildItemPlan,
+  itemToLinearPayload,
+  buildProvenance,
+  deriveAtomicItemId,
+  LinearEstimateRefusal,
   previewLinearOwnership,
-  type LinearEstimateTeam, type LinearEstimateMapping, type LinearEstimateReport, type LinearIssue, type SyncResult } from "../index.ts";
+  type LinearEstimateTeam,
+  type LinearEstimateMapping,
+  type LinearEstimateReport,
+  type LinearIssue,
+  type SyncResult,
+} from "../index.ts";
 
 import { referenceLifecycle } from "./native-reference.ts";
 
@@ -24,15 +47,7 @@ function issue(id = "remote-a"): LinearIssue {
     dueDate: "2026-12-01", assignee: { email: "agent@example.invalid", name: "Agent" }, cycle: { name: "Cycle" }, project: { name: "Project" }, customer: { name: "Customer" }, url: "https://linear.app/issue/ENG-1" };
 }
 /** Plain SDK tracker with no enclosing git discovery or extension hooks. */
-async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "linear-units-"));
-  const pm = new PmClient({ cwd: root, pmRoot: root, noExtensions: true, author: "fixture" });
-  await pm.init("units");
-  const previous = { PATH: process.env.PATH, GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES };
-  process.env.PATH = root; process.env.GIT_CEILING_DIRECTORIES = tmpdir();
-  t.after(async () => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } await rm(root, { recursive: true, force: true }); });
-  return { root, pm };
-}
+const fixture = (t: TestContext) => plainTrackerFixture(t, "linear-units-", "units", true);
 /** Match only typed sanitized refusals with an actionable remedy. */
 function refusal(code = "estimate_input_invalid") {
   return (error: unknown) => { assert.ok(error instanceof LinearEstimateRefusal); assert.equal(error.code, code); assert.ok(error.remedy.length > 20); return true; };
@@ -114,7 +129,7 @@ test("one strict schema bounds input/output, producers round-trip, and malformed
 test("CLI JSON and TOON share the SDK verdict; strict guards and offline files precede provider reads", async (t) => {
   const { root } = await fixture(t);
   await sync(root, issue(), false, mapping);
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const harness = await activateLinearHarness();
   const scale = join(root, "scale.json"); await writeFile(scale, JSON.stringify(team));
   const expected = await inspectLinearEstimates({ team }, root);
   for (const global of [{ json: true }, {}]) {
@@ -140,7 +155,7 @@ test("revision checks refuse peer transitions and ABA at every import boundary o
     const selected = (await pm.listAllComplete({ includeBody: true })).items.find((row) => row.description?.includes(value.id)); assert.ok(selected);
     const target = selected.id;
     let injected = false;
-    value.title = "Provider changed";
+    Object.assign(value, { title: "Provider changed" });
     const result = await sync(root, value, atomic, undefined, async (stage, current) => {
       if (stage !== boundary || injected) return;
       assert.equal(current, target); injected = true;
@@ -163,11 +178,11 @@ test("planning images and revisions form one SDK observation at every acquisitio
       const independent = issue(`independent-${value.id}`);
       await syncLinearIssues({ team: "ENG", limit: 10, atomic, forwardOnly: true }, root, { fetchIssues: async () => [value, independent] });
       const rows = (await pm.listAllComplete({ includeBody: true })).items;
-      const original = rows.find((row) => row.description?.includes(`linear_id=${value.id} `)); assert.ok(original);
-      const independentItem = rows.find((row) => row.description?.includes(`linear_id=${independent.id} `)); assert.ok(independentItem);
+      const original = findImported(rows, value.id);
+      const independentItem = findImported(rows, independent.id);
       let injected = false;
       let peer: (typeof rows)[number] | undefined;
-      value.title = "Provider must not replace peer"; independent.title = "Independent target progresses";
+      Object.assign(value, { title: "Provider must not replace peer" }); independent.title = "Independent target progresses";
       const result = await syncLinearIssues({ team: "ENG", limit: 10, atomic, forwardOnly: true }, root, {
         fetchIssues: async () => [value, independent],
         onEstimateBoundary: async (stage, id) => {
@@ -199,8 +214,8 @@ test("missing planning revisions never fall back to newer native state; stable m
     const value = issue(`unpaired-${atomic}`);
     await sync(root, value, atomic, mapping);
     const rows = (await pm.listAllComplete({ includeBody: true })).items;
-    const original = rows.find((row) => row.description?.includes(`linear_id=${value.id} `)); assert.ok(original);
-    value.title = "Stale unpaired plan";
+    const original = findImported(rows, value.id);
+    Object.assign(value, { title: "Stale unpaired plan" });
     const result = await syncLinearIssues({ team: "ENG", limit: 10, atomic, forwardOnly: true }, root, { readItems: async () => rows, fetchIssues: async () => [value] });
     assert.equal(result.skipped, 1, "an existing target requires a paired revision");
     assert.deepEqual(result.estimateSkips, [{ id: original.id, reason: "superseded" }]);
@@ -227,25 +242,13 @@ test("seed 1620: 500 model-based import/export/sync sequences read state back th
   t.after(() => { console.error = originalError; });
   const rng = random(1620);
   const wire = { current: issue(), statuses: [] as Array<{ id: string; name: string; type: string }> };
-  const server = http.createServer((req, res) => {
-    let raw = ""; req.on("data", (chunk: Buffer) => { raw += chunk.toString(); }); req.on("end", () => {
-      const { query } = JSON.parse(raw) as { query: string }; assert.ok(!query.trimStart().startsWith("mutation"));
-      const pageInfo = { hasNextPage: false, endCursor: null };
-      const selected = { ...structuredClone(wire.current), updatedAt: "2026-10-29T00:00:00Z" };
-      if (!/\bteam\s*\{/.test(query)) delete selected.team;
-      const data = query.includes("LinearSchema") ? {
-        teams: { nodes: [{ ...team, cyclesEnabled: false, triageEnabled: false, defaultIssueState: null, states: { nodes: wire.statuses, pageInfo } }] },
-        issueLabels: { nodes: [], pageInfo },
-      } : query.includes("LinearOwnership") ? { issue: selected } : { issues: { nodes: [selected], pageInfo } };
-      res.writeHead(200, { "Content-Type": "application/json", Connection: "close" }); res.end(JSON.stringify({ data }));
-    });
+  const server = readOnlyServer((query) => {
+    const selected = selectIssue({ ...structuredClone(wire.current), updatedAt: "2026-10-29T00:00:00Z" }, query);
+    return { data: query.includes("LinearSchema") ? schemaPage(team, wire.statuses)
+      : query.includes("LinearOwnership") ? { issue: selected } : { issues: { nodes: [selected], pageInfo: completePage } } };
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const address = server.address(); assert.ok(address && typeof address !== "string");
-  const saved = { LINEAR_API_KEY: process.env.LINEAR_API_KEY, LINEAR_API_BASE_URL: process.env.LINEAR_API_BASE_URL };
-  process.env.LINEAR_API_KEY = "synthetic-key"; process.env.LINEAR_API_BASE_URL = `http://127.0.0.1:${address.port}/graphql`;
-  t.after(async () => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } await new Promise<void>((done) => server.close(() => done())); });
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  await attachFixtureProvider(t, server);
+  const harness = await activateLinearHarness();
   const conversionFile = join(container.root, "conversion.json"); await writeFile(conversionFile, JSON.stringify(mapping));
   const routes = ["sdk", "sync", "linear", "linear-sync"];
   const routeCounts = new Map<string, number>();
@@ -359,22 +362,15 @@ test("network inspection and every importer alias preserve the unit contract and
   const { root } = await fixture(t);
   const provider = issue();
   const state = { scale: { ...team }, mode: "valid", queries: [] as string[] };
-  const server = http.createServer((req, res) => {
-    let raw = ""; req.on("data", (chunk: Buffer) => { raw += chunk.toString(); }); req.on("end", () => {
-      const { query } = JSON.parse(raw) as { query: string }; state.queries.push(query); assert.ok(!query.trimStart().startsWith("mutation"));
-      const pageInfo = { hasNextPage: false, endCursor: null };
-      const data = query.includes("LinearEstimateScale") ? { teams: { nodes: state.mode === "empty" ? [] : [state.scale] } } : query.includes("LinearSchema") ? {
-        teams: { nodes: [{ ...team, cyclesEnabled: false, triageEnabled: false, defaultIssueState: null, states: { nodes: [{ id: "queue", ...provider.state }], pageInfo } }] }, issueLabels: { nodes: [], pageInfo },
-      } : query.includes("viewer") ? { viewer: { id: "reader" } } : { issues: { nodes: [provider], pageInfo } };
-      res.writeHead(200, { "Content-Type": "application/json", Connection: "close" }); res.end(JSON.stringify({ data, ...(state.mode === "errors" ? { errors: [{ message: "denied" }] } : {}) }));
-    });
+  const server = readOnlyServer((query) => {
+    state.queries.push(query);
+    const data = query.includes("LinearEstimateScale") ? { teams: { nodes: state.mode === "empty" ? [] : [state.scale] } }
+      : query.includes("LinearSchema") ? schemaPage(team, [{ id: "queue", ...provider.state }])
+      : query.includes("viewer") ? { viewer: { id: "reader" } } : { issues: { nodes: [provider], pageInfo: completePage } };
+    return { data, ...(state.mode === "errors" ? { errors: [{ message: "denied" }] } : {}) };
   });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const address = server.address(); assert.ok(address && typeof address !== "string");
-  const saved = { LINEAR_API_KEY: process.env.LINEAR_API_KEY, LINEAR_API_BASE_URL: process.env.LINEAR_API_BASE_URL };
-  process.env.LINEAR_API_KEY = "synthetic-key"; process.env.LINEAR_API_BASE_URL = `http://127.0.0.1:${address.port}/graphql`;
-  t.after(async () => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } await new Promise<void>((done) => server.close(() => done())); });
-  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  await attachFixtureProvider(t, server);
+  const harness = await activateLinearHarness();
   const file = join(root, "conversion.json"); await writeFile(file, JSON.stringify(mapping));
   for (const atomic of [false, true]) for (const route of ["sync", "linear", "linear-sync"]) {
     provider.description = atomic ? " CRLF\r\nbody " : " LF\nbody ";
@@ -431,7 +427,7 @@ test("forward failures retain completed items and peer edits without compensatio
   for (const existing of [false, true]) for (const peer of [false, true]) {
     const value = issue(`compensate-${existing}-${peer}`);
     if (existing) await sync(root, value);
-    value.title = "Changed before deliberate failure";
+    Object.assign(value, { title: "Changed before deliberate failure" });
     const result = await sync(root, value, true, undefined, async (stage, id) => {
       if (stage === "after_write") { if (peer) await pm.update(id, { title: "Peer preserved" }); throw new Error("deliberate failure"); }
     });
@@ -521,7 +517,7 @@ test("forward retry revalidates every dependent update boundary against ordinary
   for (const atomic of [false, true]) for (const boundary of ["observed", "inspect", "before_write", "validated", "before_update", "written", "after_write"]) {
     const value = issue(`recovery-${atomic}-${boundary}`); await sync(root, value, atomic, mapping);
     const settings = await readSettings(root); const id = deriveAtomicItemId("ENG", value.identifier, settings.id_prefix, normalizeItemId);
-    value.title = "Fresh input requires an update";
+    Object.assign(value, { title: "Fresh input requires an update" });
     let injected = false;
     let peer: Awaited<ReturnType<typeof pm.listAllComplete>>["items"][number] | undefined;
     const result = await sync(root, value, atomic, undefined, async (stage, target) => {
@@ -601,7 +597,7 @@ test("a peer revision cannot be replaced during forward retry planning", async (
     const settings = await readSettings(root); const id = deriveAtomicItemId("ENG", value.identifier, settings.id_prefix, normalizeItemId);
     let injected = false;
     let peerHistory: Awaited<ReturnType<typeof readHistoryEntries>> = [];
-    value.title = "Desired retry";
+    Object.assign(value, { title: "Desired retry" });
     const result = await sync(root, value, atomic, undefined, async (stage, target) => {
       if (stage !== boundary || target !== id || injected) return;
       injected = true;
@@ -644,7 +640,7 @@ test("forward producers and validators preserve SDK-native identity domains", as
     assert.equal(first.created, 1); assert.equal(first.importResults?.[0].code, "import_observer_failed");
     const history = await readHistoryEntries(getHistoryPath(root, id), id);
     assert.equal(history.at(-1)?.op, "create"); assert.equal(verifyHistoryEntries(history).ok, true);
-    value.title = "Fresh native input";
+    Object.assign(value, { title: "Fresh native input" });
     const second = await run(async (stage) => { if (stage === "after_write") throw new Error("Native retry observer failure"); });
     assert.equal(second.updated, 1); assert.equal(second.skipped, 0);
     const result = await run(); assert.equal(result.synced, 0); assert.equal(result.skipped, 0);
@@ -658,22 +654,22 @@ test("multi-item imports sort targets, replay without duplicates and isolate a s
   const { root, pm } = await fixture(t);
   const a = issue("batch-a"), z = issue("batch-z");
   const observed: string[] = [];
-  const initial = await syncLinearIssues({ team: "ENG", limit: 10, atomic: true, forwardOnly: true }, root, {
-    fetchIssues: async () => [z, a], onEstimateBoundary: async (stage, id) => { if (stage === "observed") observed.push(id); },
-  });
+  /** Apply these two sources using a caller-supplied ordering and optional interleaving. */
+  const apply = (issues: LinearIssue[], onEstimateBoundary?: Parameters<typeof sync>[4]) =>
+    syncLinearIssues({ team: "ENG", limit: 10, atomic: true, forwardOnly: true }, root, { fetchIssues: async () => issues, onEstimateBoundary });
+  const initial = await apply([z, a], async (stage, id) => { if (stage === "observed") observed.push(id); });
   assert.equal(initial.created, 2);
   const items = (await pm.listAllComplete()).items;
   const aId = items.find((item) => item.description?.includes(a.id))!.id;
   const zId = items.find((item) => item.description?.includes(z.id))!.id;
   assert.deepEqual(observed, [aId, zId]);
-  const replay = await syncLinearIssues({ team: "ENG", limit: 10, atomic: true, forwardOnly: true }, root, { fetchIssues: async () => [a, z] });
+  const replay = await apply([a, z]);
   assert.equal(replay.synced, 0); assert.equal(replay.skipped, 0); assert.equal((await pm.listAllComplete()).items.length, 2);
-  a.title = "Changed A"; z.title = "Changed Z";
+  Object.assign(a, { title: "Changed A" });
+  Object.assign(z, { title: "Changed Z" });
   let injected = false;
-  const changed = await syncLinearIssues({ team: "ENG", limit: 10, atomic: true, forwardOnly: true }, root, {
-    fetchIssues: async () => [z, a], onEstimateBoundary: async (stage, id) => {
-      if (stage === "before_write" && id === aId && !injected) { injected = true; await pm.update(aId, { title: "Peer preserved" }); }
-    },
+  const changed = await apply([z, a], async (stage, id) => {
+    if (stage === "before_write" && id === aId && !injected) { injected = true; await pm.update(aId, { title: "Peer preserved" }); }
   });
   assert.equal(changed.updated, 1); assert.equal(changed.skipped, 1);
   assert.deepEqual(changed.estimateSkips, [{ id: aId, reason: "superseded" }]);

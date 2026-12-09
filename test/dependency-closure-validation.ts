@@ -1,4 +1,5 @@
 /** Validate immutable public corpus copies; one operand may contain a declared synthetic link overlay. */
+import { closeServer, getPort, listen, onBody, respondJson } from "./support/linear-fixtures.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmod, cp, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
@@ -24,9 +25,7 @@ async function snapshot(root: string): Promise<string> {
 
 let requests = 0;
 const server = http.createServer((req, res) => {
-  let body = "";
-  req.on("data", (chunk: Buffer) => { body += chunk.toString(); });
-  req.on("end", () => {
+  onBody(req, (body) => {
     const input = JSON.parse(body) as { query: string; variables: { id: string } };
     assert.ok(!/mutation|issues\(|teams\(/.test(input.query));
     requests++;
@@ -35,14 +34,13 @@ const server = http.createServer((req, res) => {
     const issue = { id, identifier: `FIXTURE-${id}`, title: `Synthetic prerequisite ${id}`, updatedAt: "2026-10-25T00:00:00Z",
       inverseRelations: { nodes: next ? [{ id: `relation-${id}`, type: "blocks", issue: { id: next }, relatedIssue: { id } }] : [],
         pageInfo: { hasNextPage: false, endCursor: null } } };
-    res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
-    res.end(JSON.stringify({ data: { issue } }));
+    respondJson(res, { data: { issue } });
   });
 });
-await new Promise<void>((done) => { server.listen(0, "127.0.0.1", done); });
-const address = server.address(); assert.ok(address && typeof address !== "string");
+await listen(server);
+const port = getPort(server);
 process.env.LINEAR_API_KEY = "synthetic-key";
-process.env.LINEAR_API_BASE_URL = `http://127.0.0.1:${address.port}/graphql`;
+process.env.LINEAR_API_BASE_URL = `http://127.0.0.1:${port}/graphql`;
 process.env.PATH = "";
 process.env.GIT_CEILING_DIRECTORIES = tmpdir();
 const results = [];
@@ -82,4 +80,4 @@ try {
   }
   assert.ok(results.length > 0 && results.every((row) => row.unchanged));
   process.stdout.write(`${JSON.stringify({ provider: "synthetic read-only HTTP fixture", liveLinearValidated: false, results }, null, 2)}\n`);
-} finally { await new Promise<void>((done) => { server.close(() => done()); }); }
+} finally { await closeServer(server); }

@@ -1,4 +1,6 @@
+import { packedHostModes } from "./support/packed-hosts.ts";
 /** Exercise the packed command through five isolated package-manager host topologies. */
+import { closeServer, onBody, fixtureNetwork, readOnlyQuery, respondJson, issueSchema, completePage } from "./support/linear-fixtures.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -34,23 +36,15 @@ const provider: LinearIssue & { updatedAt: string } = { id: "remote", identifier
 let requests = 0;
 let malformedEnvelope = false;
 const server = http.createServer((req, res) => {
-  let body = ""; req.on("data", (chunk: Buffer) => { body += chunk.toString(); });
-  req.on("end", () => {
-    const { query } = JSON.parse(body) as { query: string };
-    assert.ok(!query.trimStart().startsWith("mutation")); requests++;
-    const pageInfo = { hasNextPage: false, endCursor: null };
-    const data = query.includes("LinearSchema") ? {
-      teams: { nodes: [{ id: "team", key: "ENG", cyclesEnabled: false, triageEnabled: false, issueEstimationType: "notUsed", defaultIssueState: null,
-        states: { nodes: [{ id: "state", ...provider.state }], pageInfo } }] },
-      issueLabels: { nodes: provider.labels.nodes.map((label, index) => ({ id: `label-${index}`, name: label.name })), pageInfo },
-    } : query.includes("viewer") ? { viewer: { id: "reader" } } : query.includes("issues(") ? { issues: { nodes: [provider], pageInfo } } : { issue: provider };
-    res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
-    res.end(JSON.stringify(malformedEnvelope ? null : { data }));
+  onBody(req, (body) => {
+    const query = readOnlyQuery(body); requests++;
+    const data = query.includes("LinearSchema") ? issueSchema("ENG", provider)
+      : query.includes("viewer") ? { viewer: { id: "reader" } }
+      : query.includes("issues(") ? { issues: { nodes: [provider], pageInfo: completePage } } : { issue: provider };
+    respondJson(res, malformedEnvelope ? null : { data });
   });
 });
-await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-const addr = server.address(); assert.ok(addr && typeof addr !== "string");
-const network = { LINEAR_PUSH_ON_WRITE: "1", LINEAR_API_KEY: "synthetic-key", LINEAR_API_BASE_URL: `http://127.0.0.1:${addr.port}/graphql` };
+const network = { LINEAR_PUSH_ON_WRITE: "1", ...await fixtureNetwork(server) };
 try {
   process.stdout.write("packing candidate\n");
   const pack = JSON.parse(await run(npmBin, ["pack", "--json", "--pack-destination", scratch], resolve(import.meta.dirname, ".."))) as Array<{ filename: string }>;
@@ -66,13 +60,7 @@ try {
   const bunEnv = { BUN_INSTALL_GLOBAL_DIR: join(scratch, "bun-global"), BUN_INSTALL_BIN: join(scratch, "bun-bin") };
   process.stdout.write("installing bun-global host\n");
   await run(bunBin, ["add", "--global", "--ignore-scripts", tarball, hostPackage], scratch, bunEnv);
-  const modes = [
-    { name: "project-local", bin: join(local, "node_modules/.bin/pm"), args: [], vars: {} },
-    { name: "npm-global", bin: join(global, "bin/pm"), args: [], vars: {} },
-    { name: "bun-global", bin: join(bunEnv.BUN_INSTALL_BIN, "pm"), args: [], vars: bunEnv },
-    { name: "npx", bin: npmBin, args: ["exec", "--yes", `--package=${hostPackage}`, "--", "pm"], vars: {} },
-    { name: "bunx", bin: bunBin, args: ["x", "--package", hostPackage, "pm"], vars: bunEnv },
-  ];
+  const modes = packedHostModes(local, global, npmBin, bunBin, hostPackage, bunEnv);
   const results = [];
   for (const mode of modes) {
     provider.state = { name: "Queue", type: "unstarted" };
@@ -148,6 +136,6 @@ try {
     await writeFile(resolve(process.argv[2]), `${JSON.stringify(report, null, 2)}\n`);
   }
 } finally {
-  await new Promise<void>((done) => server.close(() => done()));
+  await closeServer(server);
   await rm(scratch, { recursive: true, force: true });
 }
