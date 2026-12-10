@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Use pm-ops' shared changelog date verifier export ([pm-linear-shared-changelog-date](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-shared-changelog-date.toon))
+
 ## 2026.12.9 - 2026-12-09
 
 No changes.
