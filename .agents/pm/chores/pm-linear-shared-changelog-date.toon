@@ -2,12 +2,17 @@ id: pm-linear-shared-changelog-date
 title: Use pm-ops' shared changelog date verifier export
 description: Adopt the shared release-changelog-date export so release hooks pinned by reusable Daily Release pass the package verifier.
 type: Chore
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-ops#415"
 created_at: "2026-12-10T11:38:44.815Z"
-updated_at: "2026-12-10T12:26:28.739Z"
+updated_at: "2026-12-10T16:02:37.724Z"
+closed_at: "2026-12-10T16:02:37.712Z"
+completed_at: "2026-12-10T16:02:37.712Z"
 author: codex-agent
+resolution: Implemented and merged in #262 (ace3db4).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #262 as ace3db4; checks successful at head b0a1361: CodeQL, codeql, test (22), test (26)."
 comments[6]{created_at,author,text}:
   "2026-12-10T11:38:53.414Z",codex-agent,Follow the merged pm-context pilot. Keep the existing inline main-invocation semantics and derive regression hooks from this package's scripts.
   "2026-12-10T11:40:54.687Z",codex-agent,"Revert proof: restoring only the vendored verifier from origin/main made the pinned-hook test exit 1. changelog:full, release:notes were refused without --date-from-version. Restoring the shared launcher allows both package-derived hooks to use the pinned day."
@@ -25,4 +30,5 @@ tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   CHANGELOG.md,project
   docs/ci-tiers.md,project
+close_reason: "Delivered by #262 \"Use pm-ops' shared changelog date verifier instead of the vendored copy\" (merged as ace3db4). Checks successful at the PR head b0a1361: CodeQL, codeql, test (22), test (26)."
 body: ""
