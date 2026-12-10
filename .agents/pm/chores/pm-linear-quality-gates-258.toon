@@ -2,11 +2,13 @@ id: pm-linear-quality-gates-258
 title: Adopt the canonical fleet ESLint and duplication gates
 description: "Wire the pm-ops lint and duplication gates into release:check and eliminate findings without changing the Linear sync contract."
 type: Chore
-status: open
+status: closed
 priority: 2
 tags[1]: "gh:unbraind/pm-linear#258"
 created_at: "2026-12-09T01:55:01.857Z"
-updated_at: "2026-12-09T02:35:24.504Z"
+updated_at: "2026-12-10T18:10:17.642Z"
+closed_at: "2026-12-09T03:26:05Z"
+completed_at: "2026-12-09T03:26:05Z"
 author: codex-agent
 comments[9]{created_at,author,text}:
   "2026-12-09T01:55:07.661Z",codex-agent,"Confirmed the pinned pm-ops version exports both gates. Measure the baseline with canonical policy, then extract shared implementation and fixture helpers, preserving runtime behavior and unchanged coverage thresholds."
@@ -47,6 +49,14 @@ tests[11]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test test/import-isolation-budget.test.ts,project,codex-agent,"2026-12-09T02:32:16.804Z",local_mutation,quality/lint-duplication-gates-258
 docs[1]{path,scope}:
   README.md,project
+github_close_reason: "Closed on GitHub as completed on 2026-12-09T03:26:05Z; closing PR https://github.com/unbraind/pm-linear/pull/259 (\"Adopt canonical ESLint and duplication gates\")"
+github_closed_at: "2026-12-09T03:26:05Z"
+github_created_at: "2026-12-09T01:48:39Z"
+github_link_only: false
 github_number: 258
+github_release: v2026.12.09
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-09T03:26:05Z"
 github_url: "https://github.com/unbraind/pm-linear/issues/258"
 body: ""
