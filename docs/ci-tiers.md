@@ -26,8 +26,9 @@ by PM_LOCAL_DEEP=off. Per-ref concurrency cancels superseded deep runs.
 
 No old gate check is dropped. No lint script exists. The docs path retains
 README-dependent sync-result-contract tests, commit identity, packing, changelog
-and the date verifier, which reads tracker data. Full historical and native size
-boundary fixtures remain unchanged. Quick runs the same first 50 of each 500
+and the date verifier. The verifier uses the shared
+`pm-ops/release-changelog-date` export to audit hooks and check tracker-derived
+headings. Full historical and native size boundary fixtures remain unchanged. Quick runs the same first 50 of each 500
 case corpus; the grouped estimate model retains original group sizes and stops
 after the deterministic prefix. Route thresholds use the generated count;
 refusal/admission counters start at zero. No coverage exclusions or thresholds change.
