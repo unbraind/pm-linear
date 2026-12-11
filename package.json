@@ -68,7 +68,7 @@
     "@babel/eslint-parser": "8.1.5",
     "@babel/plugin-syntax-typescript": "8.1.5",
     "@types/node": "26.6.11",
-    "@unbrained/pm-cli": "2026.12.7",
+    "@unbrained/pm-cli": "2026.12.8",
     "eslint": "10.16.0",
     "jscpd": "5.4.3",
     "pm-changelog": "2026.12.7",
