@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.12 - 2026-12-12
+
+### Dependencies
+
+- Bump @unbrained/pm-cli ([#266](https://github.com/unbraind/pm-linear/pull/266))
+
 ## 2026.12.11 - 2026-12-11
 
 ### Other
