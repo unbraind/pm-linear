@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Keep changelog:check in the form release preparation writes ([pm-linear-z932](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-z932.toon))
+
+### Dependencies
+
+- Bump unbraind/pm-ops/.github/workflows/daily-release.yml ([#270](https://github.com/unbraind/pm-linear/pull/270))
+- Bump the pm-github-workflows group with 2 updates ([#269](https://github.com/unbraind/pm-linear/pull/269))
+- Bump the codeql-action group with 2 updates ([#268](https://github.com/unbraind/pm-linear/pull/268))
+
 ## 2026.12.12 - 2026-12-12
 
 ### Dependencies
