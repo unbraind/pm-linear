@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.15 - 2026-12-15
+
+### Dependencies
+
+- Bump the pm-toolchain group across 1 directory with 3 updates
+- Bump eslint ([#278](https://github.com/unbraind/pm-linear/pull/278))
+
 ## 2026.12.14 - 2026-12-14
 
 ### Dependencies
@@ -52,7 +59,7 @@ No changes.
 
 - Bump the pm-github-workflows group with 2 updates ([#254](https://github.com/unbraind/pm-linear/pull/254))
 
-## 2026.11.27 - 2026-12-02
+## 2026.11.27 - 2026-11-27
 
 ### Dependencies
 
@@ -60,11 +67,7 @@ No changes.
 - Bump the codeql-action group with 2 updates ([#248](https://github.com/unbraind/pm-linear/pull/248))
 - Bump @unbrained/pm-cli from 2026.11.23 to 2026.11.24 in the pm-toolchain group ([#246](https://github.com/unbraind/pm-linear/pull/246))
 
-## 2026.11.23 - 2026-11-26
-
-### Closed
-
-- Closed: fix(release): clear stale approval state before merge-wait timeout diagnosis ([pm-linear-github-18076be0368a-200](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-200.toon))
+## 2026.11.23 - 2026-11-23
 
 ### Dependencies
 
@@ -90,15 +93,6 @@ No changes.
 
 ## 2026.11.11 - 2026-11-11
 
-### Other
-
-- Migrate PR206 to the November 4 pm toolchain ([pm-linear-toolchain-1104](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-toolchain-1104.toon))
-
-### Closed
-
-- Closed: PR187 SDK toolchain update fails missing-configuration closure and ownership reads ([pm-linear-github-18076be0368a-188](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-188.toon))
-- Closed: SDK 2026.11.1 upgrade refuses parent:none in Linear creation paths ([pm-linear-github-18076be0368a-207](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-207.toon))
-
 ### Dependencies
 
 - Bump the pm-toolchain group with 2 updates ([#216](https://github.com/unbraind/pm-linear/pull/216))
@@ -114,16 +108,6 @@ No changes.
 - PR187 toolchain bump still fails the two missing-configuration read fixtures ([pm-linear-hb2g](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-hb2g.toon))
 - Gated sync still refuses GitHub \#134 import ownership across two closed PM records ([pm-linear-29uv](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-29uv.toon))
 
-### Closed
-
-- Closed: Disambiguate GitHub \#134 import ownership while preserving both PM records ([pm-linear-github-18076be0368a-198](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-198.toon))
-- Closed: PR183 current release gates fail 100% function coverage after 400 passing tests ([pm-linear-github-18076be0368a-184](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-184.toon))
-
-### Dependencies
-
-- Bump @types/node ([#202](https://github.com/unbraind/pm-linear/pull/202))
-- Bump the pm-toolchain group across 1 directory with 3 updates ([#187](https://github.com/unbraind/pm-linear/pull/187))
-
 ## 2026.11.1 - 2026-11-01
 
 ### Added
@@ -133,16 +117,6 @@ No changes.
 ### Fixed
 
 - Restore generated notes for prepared 2026.10.29 ([pm-linear-release-notes-1029](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-release-notes-1029.toon))
-
-### Closed
-
-- Closed: Reconcile complete-corpus dry-run support with the inherited isolation-copy admission budget ([pm-linear-github-18076be0368a-193](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-193.toon))
-- Closed: Preserve the explicit atomic-request boundary when migrating to forward-only imports ([pm-linear-github-18076be0368a-191](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-191.toon))
-
-### Dependencies
-
-- Bump unbraind/pm-github/.github/workflows/pm-github-closeout.yml ([#196](https://github.com/unbraind/pm-linear/pull/196))
-- Bump unbraind/pm-github/.github/workflows/pm-github-sync.yml ([#197](https://github.com/unbraind/pm-linear/pull/197))
 
 ## 2026.10.29 - 2026-10-29
 
@@ -188,12 +162,6 @@ No changes.
 
 - Map Linear canonical canceled and duplicate state types to closed ([pm-linear-canonical-terminal-states](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-canonical-terminal-states.toon))
 
-### Dependencies
-
-- Bump unbraind/pm-github/.github/workflows/pm-github-sync.yml ([#171](https://github.com/unbraind/pm-linear/pull/171))
-- Bump unbraind/pm-github/.github/workflows/pm-github-closeout.yml ([#170](https://github.com/unbraind/pm-linear/pull/170))
-- Bump the codeql-action group with 2 updates ([#169](https://github.com/unbraind/pm-linear/pull/169))
-
 ## 2026.10.24 - 2026-10-24
 
 ### Dependencies
@@ -210,19 +178,18 @@ No changes.
 ### Fixed
 
 - Release recovery refuses a release commit merged with the GitHub squash suffix ([pm-linear-1cpw](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-1cpw.toon))
+- Harden the release merge wait against mergeStateStatus deadlock ([pm-linear-niyz](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-niyz.toon))
 - A release that merges but fails to publish is abandoned by the next day's run ([pm-linear-yyr9](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-yyr9.toon))
 - The changelog gate stamps an untagged version with the current date, so its verdict flips every midnight with no commit ([pm-linear-vc2f](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-vc2f.toon))
+- The publish-attestation gate misses a publish routed through an unquoted shell variable ([pm-linear-pa9x](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-pa9x.toon))
 - The release job authenticated with a stored npm token that expired, so publishing stopped while every other gate stayed green ([pm-linear-9hw2](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-9hw2.toon))
 - A release run bumped and committed a new version every night while publishing was impossible, because the only externally-failable step runs last ([pm-linear-kq42](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-kq42.toon))
 
-### Closed
-
-- Closed: Harden the release merge wait against mergeStateStatus deadlock ([pm-linear-niyz](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-niyz.toon))
-- Closed: The publish-attestation gate misses a publish routed through an unquoted shell variable ([pm-linear-pa9x](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-pa9x.toon))
-
 ## 2026.10.21 - 2026-10-21
 
-No changes.
+### Fixed
+
+- Certify complete local item reads before Linear sync and export ([pm-linear-github-18076be0368a-134](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-134.toon))
 
 ## 2026.10.20 - 2026-10-20
 
@@ -279,10 +246,6 @@ No changes.
 
 - Certify complete local item reads before Linear reconciliation and export ([pm-linear-ldqw](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ldqw.toon))
 
-### Closed
-
-- Closed: Certify complete local item reads before Linear sync and export ([pm-linear-github-18076be0368a-134](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-134.toon))
-
 ## 2026.10.5 - 2026-10-05
 
 ### Other
@@ -309,10 +272,6 @@ No changes.
 
 - Certify pm CLI 2026.9.21 and install merge drivers through the canonical pm-ops launcher ([pm-linear-em7w](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-em7w.toon))
 
-### Dependencies
-
-- Bump @types/node from 26.5.1 to 26.6.2 ([#120](https://github.com/unbraind/pm-linear/pull/120))
-
 ## 2026.9.19 - 2026-09-19
 
 No changes.
@@ -328,12 +287,6 @@ No changes.
 ### Other
 
 - Certify pm CLI 2026.9.12 and the pm-ops 2026.9.11 auditor ([pm-linear-hq5i](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-hq5i.toon))
-
-### Dependencies
-
-- Bump @types/node from 26.4.1 to 26.5.1 ([#110](https://github.com/unbraind/pm-linear/pull/110))
-- Bump pm-changelog from 2026.9.6 to 2026.9.9 ([#111](https://github.com/unbraind/pm-linear/pull/111))
-- Bump the codeql-action group with 2 updates ([#112](https://github.com/unbraind/pm-linear/pull/112))
 
 ## 2026.9.11 - 2026-09-11
 
@@ -362,10 +315,6 @@ No changes.
 - Bound the release-date control by version so it cannot certify a heading it does not recognise ([pm-linear-ndrd](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ndrd.toon))
 - Adopt pm CLI 2026.9.5 and repair the release-date control that its changelog fix invalidated ([pm-linear-tfj7](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-tfj7.toon))
 
-### Dependencies
-
-- Bump @types/node from 26.4.0 to 26.4.1 ([#98](https://github.com/unbraind/pm-linear/pull/98))
-
 ## 2026.9.1 - 2026-09-01
 
 ### Fixed
@@ -377,15 +326,10 @@ No changes.
 
 ## 2026.8.31 - 2026-08-31
 
-### Closed
+### Fixed
 
-- Closed: Pin pm-changelog 2026.8.30 before the next release ([pm-linear-ljx3](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ljx3.toon))
-- Closed: The release changelog remained Unreleased after the release tag was created ([pm-linear-fkps](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-fkps.toon))
-
-### Dependencies
-
-- Bump @unbrained/pm-cli from 2026.8.22 to 2026.8.27 ([#88](https://github.com/unbraind/pm-linear/pull/88))
-- Bump @types/node from 26.2.0 to 26.4.0 ([#89](https://github.com/unbraind/pm-linear/pull/89))
+- Pin pm-changelog 2026.8.30 before the next release ([pm-linear-ljx3](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ljx3.toon))
+- The release changelog remained Unreleased after the release tag was created ([pm-linear-fkps](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-fkps.toon))
 
 ## 2026.8.29 - 2026-08-29
 
@@ -400,18 +344,13 @@ No changes.
 
 - changelog scripts read the pm workspace with default budgets instead of canonical complete reads ([pm-linear-4so4](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-4so4.toon))
 
+### Security
+
+- The identity gate deadlocks the one remediation its own failure message prescribes ([pm-linear-ofoe](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ofoe.toon))
+
 ### Other
 
 - Drop inert pm manifest key and guard the closed manifest vocabulary ([pm-linear-ck8r](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-ck8r.toon))
-
-### Closed
-
-- Closed: The identity gate deadlocks the one remediation its own failure message prescribes ([pm-linear-ofoe](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ofoe.toon))
-
-### Dependencies
-
-- Bump pm-changelog from 2026.8.12 to 2026.8.17 ([#75](https://github.com/unbraind/pm-linear/pull/75))
-- Bump pm-ops from 2026.8.10 to 2026.8.17 ([#74](https://github.com/unbraind/pm-linear/pull/74))
 
 ## 2026.8.16 - 2026-08-16
 
@@ -423,36 +362,24 @@ No changes.
 
 - The deprecated linear-sync importer alias loses its credential gate when the preflight override is scoped ([pm-linear-ydo4](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ydo4.toon))
 
-### Dependencies
-
-- Bump pm-changelog from 2026.8.6 to 2026.8.12 ([#71](https://github.com/unbraind/pm-linear/pull/71))
-- Bump @types/node from 26.1.2 to 26.2.0 ([#70](https://github.com/unbraind/pm-linear/pull/70))
-- Bump pm-ops from 2026.8.8 to 2026.8.10 ([#68](https://github.com/unbraind/pm-linear/pull/68))
-
 ## 2026.8.10 - 2026-08-10
 
 ### Fixed
 
 - The shared script launcher skipped every gate it guarded when a path could not be resolved ([pm-linear-lonp](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-lonp.toon))
+- Converge changelog generation and verification on replace mode ([pm-linear-semp](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-semp.toon))
 - The release merge-wait queried branch protection, which the workflow token can never read ([pm-linear-0u8d](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-0u8d.toon))
-
-### Closed
-
-- Closed: Converge changelog generation and verification on replace mode ([pm-linear-semp](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-semp.toon))
 
 ## 2026.8.9 - 2026-08-09
 
 ### Fixed
 
 - Release workflow publishes to npm before advancing protected main, desyncing npm from git ([pm-linear-j7oc](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-j7oc.toon))
+- Adopt the canonical pm-ops docstring gate and document all source declarations ([pm-linear-085x](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-085x.toon))
 
 ### Other
 
 - Reconcile git main to the 2026.8.9 release npm already serves ([pm-linear-33nf](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-33nf.toon))
-
-### Closed
-
-- Closed: Adopt the canonical pm-ops docstring gate and document all source declarations ([pm-linear-085x](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-085x.toon))
 
 ## 2026.8.7 - 2026-08-07
 
@@ -499,17 +426,13 @@ No changes.
 
 ## 2026.7.26 - 2026-07-26
 
+### Fixed
+
+- Documented install command fails: pm install github.com/unbraind/pm-linear cannot resolve an entry file ([pm-linear-ga1c](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ga1c.toon))
+
 ### Other
 
 - Enable governance duplicate-detection advisory mode and adopt pm-cli 2026.7.25 ([pm-linear-0iye](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-0iye.toon))
-
-### Closed
-
-- Closed: Documented install command fails: pm install github.com/unbraind/pm-linear cannot resolve an entry file ([pm-linear-ga1c](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ga1c.toon))
-
-### Dependencies
-
-- Bump pm-changelog from 2026.7.24 to 2026.7.25 ([#44](https://github.com/unbraind/pm-linear/pull/44))
 
 ## 2026.7.25 - 2026-07-25
 
@@ -519,13 +442,13 @@ No changes.
 
 ## 2026.7.23 - 2026-07-23
 
+### Fixed
+
+- Recommend pm merge reconcile (2026.7.22) over raw history-repair in Multi-agent merge safety docs ([pm-linear-3ifi](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-3ifi.toon))
+
 ### Other
 
 - Adopt pm field-aware merge driver for multi-agent branch-merge safety ([pm-linear-1llj](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-1llj.toon))
-
-### Closed
-
-- Closed: Recommend pm merge reconcile (2026.7.22) over raw history-repair in Multi-agent merge safety docs ([pm-linear-3ifi](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-3ifi.toon))
 
 ## 2026.7.22 - 2026-07-22
 
@@ -558,13 +481,14 @@ No changes.
 
 - Full pm ecosystem production pass for pm-linear ([pm-linear-p6lk](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-p6lk.toon))
 
+### Fixed
+
+- state filter is applied client-side after --limit, under-returning on large teams ([pm-linear-zczw](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-zczw.toon))
+
 ### Other
 
 - Harden release bun-verify so registry-mirror lag cannot block the GitHub release ([pm-linear-oe0z](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-oe0z.toon))
-
-### Closed
-
-- Closed: state filter is applied client-side after --limit, under-returning on large teams ([pm-linear-zczw](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-zczw.toon))
+- Full-cycle hardening wave: pm-linear ([pm-linear-co77](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-co77.toon))
 
 ## 2026.7.10 - 2026-07-10
 
@@ -638,8 +562,8 @@ No changes.
 
 ### Added
 
-- Unit tests for new pure fns + README + manifest capability review + release ([pm-linear-ced8](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-ced8.toon))
 - Deep enhancement: offline dry-run plans, --map field mapping, validate diagnostics, push-on-write hook ([pm-linear-oa21](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-oa21.toon))
+- Unit tests for new pure fns + README + manifest capability review + release ([pm-linear-ced8](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-ced8.toon))
 
 ## 2026.6.3 - 2026-06-03
 
@@ -649,37 +573,37 @@ No changes.
 
 ### Changed
 
+- Idempotent import: update existing pm items matched on linear\_id ([pm-linear-xp5j](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-xp5j.toon))
 - Exporter update + bidirectional status mapping + dry-run ([pm-linear-75yf](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-75yf.toon))
-- Idempotent import: update existing pm items matched on linear_id ([pm-linear-xp5j](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-xp5j.toon))
 
 ### Fixed
 
-- Fix unusable --no-preflight-network escape hatch on sync (declare flag) ([pm-linear-n0e7](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-n0e7.toon))
+- Fix unusable --no-preflight-network escape hatch on sync \(declare flag\) ([pm-linear-n0e7](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-n0e7.toon))
 
 ### Other
 
-- Push-on-write hook (opt-in, hooks capability) mirroring pm writes to Linear ([pm-linear-wp4n](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-wp4n.toon))
-- linear validate diagnostics command (--json, no secret leak) ([pm-linear-l2oo](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-l2oo.toon))
-- Field-mapping depth + generic --map linearField=pmField (pure, both directions) ([pm-linear-1pl0](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-1pl0.toon))
-- Offline --dry-run: build+print GraphQL query/variables + export mutations, no network ([pm-linear-6u39](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-6u39.toon))
-- Step 0: verify activation healthy (doctor deep, command run, missing-creds clean) ([pm-linear-40k5](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-40k5.toon))
+- Production-readiness audit 2026-05-28 ([pm-linear-usug](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-usug.toon))
 - Tests + functional fixtures + manifest/README ([pm-linear-swdk](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-swdk.toon))
+- preflight capability: validate LINEAR\_API\_KEY + API reachability ([pm-linear-u8ed](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-u8ed.toon))
 - HTTP robustness: timeout + rate-limit/429 backoff retry ([pm-linear-cj68](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-cj68.toon))
 - Import filters: assignee + label GraphQL filter clauses ([pm-linear-rnf2](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-rnf2.toon))
-- preflight capability: validate LINEAR_API_KEY + API reachability ([pm-linear-u8ed](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-u8ed.toon))
-- Production-readiness audit 2026-05-28 ([pm-linear-usug](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-usug.toon))
+- linear validate diagnostics command \(--json, no secret leak\) ([pm-linear-l2oo](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-l2oo.toon))
+- Field-mapping depth + generic --map linearField=pmField \(pure, both directions\) ([pm-linear-1pl0](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-1pl0.toon))
+- Offline --dry-run: build+print GraphQL query/variables + export mutations, no network ([pm-linear-6u39](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-6u39.toon))
+- Push-on-write hook \(opt-in, hooks capability\) mirroring pm writes to Linear ([pm-linear-wp4n](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-wp4n.toon))
+- Step 0: verify activation healthy \(doctor deep, command run, missing-creds clean\) ([pm-linear-40k5](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-40k5.toon))
 
 ## 2026.6.2 - 2026-06-02
 
 ### Added
 
-- Adopt full SDK capability surface (linear importer/exporter + schema fields + flags) ([pm-linear-du0a](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-du0a.toon))
+- Adopt full SDK capability surface \(linear importer/exporter + schema fields + flags\) ([pm-linear-du0a](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-du0a.toon))
 
 ## 2026.6.1 - 2026-06-01
 
 ### Fixed
 
-- linear sync threw plain Error (no exitCode) → runtime double-invocation ([pm-linear-sn60](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-sn60.toon))
+- linear sync threw plain Error \(no exitCode\) → runtime double-invocation ([pm-linear-sn60](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-sn60.toon))
 
 ## 2026.5.31 - 2026-05-31
 
@@ -689,32 +613,32 @@ No changes.
 
 No changes.
 
-## 2026.5.29 - 2026-05-29
+## 2026.05.29 - 2026-05-29
 
 ### Added
 
-- Hands-on functional test pass 2026-05-29 (real data) ([pm-linear-kj99](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-kj99.toon))
+- Hands-on functional test pass 2026-05-29 \(real data\) ([pm-linear-kj99](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-kj99.toon))
 
-### Closed
+### Other
 
-- Closed: issues with dueDate use --due-date which pm create rejects (exit 2) ([pm-linear-hyc6](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-hyc6.toon))
-- Closed: no GraphQL pagination: --limit \> 250 silently truncates ([pm-linear-92kd](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-92kd.toon))
-- Closed: sync failures return {success:false} instead of throwing -\> exit 0 ([pm-linear-da0d](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-da0d.toon))
-- Closed: dry-run/limit flags read kebab keys; --dry-run silently writes ([pm-linear-g30q](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-g30q.toon))
+- issues with dueDate use --due-date which pm create rejects \(exit 2\) ([pm-linear-hyc6](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-hyc6.toon))
+- no GraphQL pagination: --limit \> 250 silently truncates ([pm-linear-92kd](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-92kd.toon))
+- sync failures return {success:false} instead of throwing -\> exit 0 ([pm-linear-da0d](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-da0d.toon))
+- dry-run/limit flags read kebab keys; --dry-run silently writes ([pm-linear-g30q](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-g30q.toon))
 
-## 2026.5.28 - 2026-05-28
+## 2026.05.28 - 2026-05-28
 
 ### Added
 
 - Add publish retry + provenance fallback to release workflow ([pm-linear-iowz](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-iowz.toon))
 
-## 2026.5.27 - 2026-05-27
+## 2026.05.27 - 2026-05-27
 
 ### Added
 
 - Add bun-install verification to release workflow ([pm-linear-fwwx](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-fwwx.toon))
 
-## 2026.5.26 - 2026-05-26
+## 2026.05.26 - 2026-05-26
 
 ### Fixed
 
