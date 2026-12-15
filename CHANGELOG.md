@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Closed
+
+- Closed: SDK 2026.11.1 upgrade refuses parent:none in Linear creation paths ([pm-linear-github-18076be0368a-207](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-207.toon))
+- Closed: Disambiguate GitHub \#134 import ownership while preserving both PM records ([pm-linear-github-18076be0368a-198](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-198.toon))
+- Closed: Reconcile complete-corpus dry-run support with the inherited isolation-copy admission budget ([pm-linear-github-18076be0368a-193](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-193.toon))
+- Closed: Preserve the explicit atomic-request boundary when migrating to forward-only imports ([pm-linear-github-18076be0368a-191](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-191.toon))
+- Closed: PR187 SDK toolchain update fails missing-configuration closure and ownership reads ([pm-linear-github-18076be0368a-188](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-188.toon))
+- Closed: PR183 current release gates fail 100% function coverage after 400 passing tests ([pm-linear-github-18076be0368a-184](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-184.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group across 1 directory with 3 updates
+
 ## 2026.12.15 - 2026-12-15
 
 ### Dependencies
