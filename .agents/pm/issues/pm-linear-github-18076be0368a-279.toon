@@ -1,0 +1,21 @@
+id: pm-linear-github-18076be0368a-279
+title: Preserve published changelog sections through the 2026.12.12 toolchain bump
+description: "GH issue #279: https://github.com/unbraind/pm-linear/issues/279 · author @unbraind · created 2026-12-15T17:34:44Z · updated 2026-12-15T17:35:18Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-linear#279","github_author:unbraind"
+created_at: "2026-12-15T17:34:44Z"
+updated_at: "2026-12-15T23:08:29.907Z"
+author: pm-github
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-15T17:34:44Z"
+github_link_only: false
+github_number: 279
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-15T17:35:18Z"
+github_url: "https://github.com/unbraind/pm-linear/issues/279"
+body: "[PR #277](https://github.com/unbraind/pm-linear/pull/277) at `effdafa4d59fba4ddd35f4651534448665725432` fails the Node 26 quick release gate in [run 49589727904](https://github.com/unbraind/pm-linear/actions/runs/49589727904). Reproduced with `npm run changelog:check` in isolated, non-shallow copies with the same 86 tags: base `b9296b57c531843b35a31907383dda476d71d1aa` (pm-changelog 2026.12.11) passed with pending-only drift; the candidate (2026.12.12) failed on edits to historical release sections, including older dependency entries and tracker attribution. Multiple dev pins change together, so no individual pin is proved solely responsible. Released 2026.12.14 is not implicated.\n\n**Acceptance:** reconcile historical differences with the published tags and existing [tag-backed repair program](https://github.com/unbraind/pm-changelog/issues/525) rather than accepting a mass rewrite. The exact candidate must pass the read-only check, keep existing release entries/links unless a tag-backed correction is reviewed, and continue rejecting real versioned drift.\n\n---\n\n### GitHub comments (1)\n\n> **@coderabbitai[bot]** (2026-12-15T17:35:18Z)\n>\n> <!-- coderabbit-ai-generated:v1 -->\n> \n> <!-- This is an auto-generated issue plan by CodeRabbit -->\n> <details>\n> <summary>🔗 Related PRs</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> unbraind/pm-linear#237 - Keep published dependency updates in the generated changelog [merged]\n> unbraind/pm-linear#223 - Close delivered items and return idle in-progress items to open (2026-11-14 sweep) [merged]\n> </dd>\n> </dl>\n> </details>\n> \n> ---\n> <details>\n> <summary>📝 Issue Planner</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> <sub>Check the box below or use the `@coderabbitai plan` command to generate an implementation plan and prompts that you can use with your favorite coding assistant.</sub>\n> \n> - [ ] <!-- {\"checkboxId\":\"8d4f2b9c-3e1a-4f7c-a9b2-d5e8f1c4a7b9\"} --> Create Plan\n> </dd>\n> </dl>\n> </details>\n> \n> \n> ---\n> <details>\n> <summary> 🧪 Issue enrichment is currently in open beta.</summary>\n> <dl>\n> <dd>\n> <br>\n> \n> \n> You can configure auto-planning by selecting labels in the issue_enrichment configuration.\n> \n> To disable automatic issue enrichment, add the following to your `.coderabbit.yaml`:\n> ```yaml\n> issue_enrichment:\n>   auto_enrich:\n>     enabled: false\n> ```\n> </dd>\n> </dl>\n> </details>\n> \n> 💬 Have feedback or questions? Drop into our [discord](https://discord.gg/coderabbit)!"
