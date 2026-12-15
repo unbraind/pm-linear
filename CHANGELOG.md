@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.15 - 2026-12-15
+
+### Dependencies
+
+- Bump eslint ([#278](https://github.com/unbraind/pm-linear/pull/278))
+
 ## 2026.12.14 - 2026-12-14
 
 ### Dependencies
