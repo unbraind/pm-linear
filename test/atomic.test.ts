@@ -1,7 +1,7 @@
 import { makeHarnessGetter } from "./support/linear-fixtures.ts";
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnFixturePm } from "./support/cli-fixture.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,12 +17,6 @@ import {
   syncLinearIssues,
 } from "../index.ts";
 import type { PreparedLinearImport, LinearIssue } from "../index.ts";
-
-const PM_BIN = process.platform === "win32" ? "pm.cmd" : "pm";
-const PM_SPAWN_OPTS = {
-  encoding: "utf-8" as const,
-  shell: process.platform === "win32",
-};
 
 // A normalizeItemId stand-in mirroring the SDK: prefix + lowercased input with
 // non-alphanumerics folded to dashes. The real SDK helper is used in the
@@ -96,7 +90,7 @@ function makeIssue(
 function freshTracker(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-linear-atomic-"));
   try {
-    const init = spawnSync(PM_BIN, ["--path", root, "init", "test"], PM_SPAWN_OPTS);
+    const init = spawnFixturePm(["--path", root, "init", "test"]);
     assert.strictEqual(init.status, 0, `pm init failed: ${init.error?.message ?? init.stderr}`);
     assert.strictEqual(itemCount(root), 0, "fresh tracker must be empty");
     return root;
@@ -109,10 +103,8 @@ function freshTracker(): string {
 function listItems(
   root: string,
 ): Array<{ id: string; title: string; status: string }> {
-  const result = spawnSync(
-    PM_BIN,
+  const result = spawnFixturePm(
     ["--path", root, "list-all", "--json", "--full", "--limit", "100"],
-    PM_SPAWN_OPTS,
   );
   assert.strictEqual(
     result.status,
@@ -130,7 +122,7 @@ function itemCount(root: string): number {
 }
 
 function validateOk(root: string): boolean {
-  return spawnSync(PM_BIN, ["--path", root, "validate"], PM_SPAWN_OPTS).status === 0;
+  return spawnFixturePm(["--path", root, "validate"]).status === 0;
 }
 
 // ---------------------------------------------------------------------------

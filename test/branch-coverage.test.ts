@@ -1,7 +1,7 @@
 import { makeHarnessGetter } from "./support/linear-fixtures.ts";
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawnFixturePm } from "./support/cli-fixture.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -69,7 +69,7 @@ function prepared(identifier: string, overrides: Partial<PreparedLinearImport> =
 /** Create a real empty pm workspace for atomic SDK paths that read settings. */
 function workspace(prefix = "fixture"): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "pm-linear-branch-"));
-  assert.equal(spawnSync("pm", ["--path", root, "init", prefix], { encoding: "utf8" }).status, 0);
+  assert.equal(spawnFixturePm(["--path", root, "init", prefix]).status, 0);
   return root;
 }
 
@@ -307,14 +307,9 @@ test("export-plan target state null and default cycle warning sink are covered",
 
 test("export human branches render dry-run and payload previews from a real pm item", async () => {
   const root = workspace("test");
-  const pm = process.platform === "win32" ? "pm.cmd" : "pm";
-  const init = spawnSync(pm, ["--path", root, "init", "test"], {
-    encoding: "utf8",
-    shell: process.platform === "win32",
-  });
+  const init = spawnFixturePm(["--path", root, "init", "test"]);
   assert.equal(init.status, 0, init.stderr);
-  const add = spawnSync(
-    pm,
+  const add = spawnFixturePm(
     [
       "--path",
       root,
@@ -336,13 +331,10 @@ test("export human branches render dry-run and payload previews from a real pm i
       "--assignee",
       "ada@example.com",
     ],
-    { encoding: "utf8", shell: process.platform === "win32" },
   );
   assert.equal(add.status, 0, add.stderr);
-  const fresh = spawnSync(
-    pm,
+  const fresh = spawnFixturePm(
     ["--path", root, "create", "--title", "Fresh export", "--status", "open", "--priority", "1", "--description", "fresh"],
-    { encoding: "utf8", shell: process.platform === "win32" },
   );
   assert.equal(fresh.status, 0, fresh.stderr);
   try {

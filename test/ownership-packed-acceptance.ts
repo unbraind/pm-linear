@@ -1,9 +1,10 @@
+import { assertNoCliTelemetry, cliFixtureEnv, removeCliFixture } from "./support/cli-fixture.ts";
 import { packedHostModes } from "./support/packed-hosts.ts";
 /** Exercise the packed command through five isolated package-manager host topologies. */
 import { closeServer, onBody, fixtureNetwork, readOnlyQuery, respondJson, issueSchema, completePage } from "./support/linear-fixtures.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -22,7 +23,7 @@ await mkdir(baseEnv.HOME, { recursive: true });
 /** Capture subprocess output privately and report only failure categories or bounded CLI receipts. */
 async function run(bin: string, args: string[], cwd = scratch, additions: Record<string, string> = {}, expectedExit = 0) {
   return new Promise<string>((done, fail) => {
-    const child = spawn(bin, args, { cwd, env: { ...baseEnv, ...additions }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, args, { cwd, env: cliFixtureEnv({ ...baseEnv, NODE_OPTIONS: process.env.NODE_OPTIONS, ...additions }), stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "";
     child.stdout.on("data", (chunk: Buffer) => { out += chunk.toString(); });
     child.stderr.on("data", (chunk: Buffer) => { err += chunk.toString(); });
@@ -127,6 +128,7 @@ try {
         sourceDispatches++;
       }
     }
+    assertNoCliTelemetry(baseEnv.HOME, mode.name);
     results.push({ mode: mode.name, passed: true, requests: requests - offset, jsonBytes: Buffer.byteLength(raw),
       nullableCycle: true, statusConflict: true, malformedDuplicate: true, typedEnvelope: true, sourceDispatches, literalDispatches, toon: true });
     process.stdout.write(`${mode.name}: passed\n`);
@@ -137,5 +139,5 @@ try {
   }
 } finally {
   await closeServer(server);
-  await rm(scratch, { recursive: true, force: true });
+  await removeCliFixture(scratch);
 }

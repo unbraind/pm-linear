@@ -1,3 +1,4 @@
+import { assertNoCliTelemetry, cliFixtureEnv } from "./support/cli-fixture.ts";
 import { packedHostModes } from "./support/packed-hosts.ts";
 /** Packed estimate commands across project-local, npm-global, Bun-global, npx and bunx hosts. */
 import { closeServer, onBody, fixtureNetwork, readOnlyQuery, respondJson } from "./support/linear-fixtures.ts";
@@ -25,7 +26,7 @@ async function run(bin: string, args: string[], cwd = scratch, extra: Record<str
   commandCount++;
   if (commandCount % 10 === 0) process.stdout.write(`packed commands: ${commandCount}\n`);
   return new Promise<string>((done, fail) => {
-    const child = spawn(bin, args, { cwd, env: { ...vars, ...extra }, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, args, { cwd, env: cliFixtureEnv({ ...vars, NODE_OPTIONS: process.env.NODE_OPTIONS, ...extra }), stdio: ["ignore", "pipe", "pipe"] });
     let output = "", error = "";
     child.stdout.on("data", (chunk: Buffer) => { output += chunk.toString(); });
     child.stderr.on("data", (chunk: Buffer) => { error += chunk.toString(); });
@@ -303,7 +304,7 @@ fs.rename = async (from, to) => {
           await pm.update(converted.rows[0].id, { title: "Before native fault", status: "open" });
           issue.title = "Partially persisted command"; issue.state = { name: "Completed", type: "completed" };
           const receipt = await run(mode.bin, [...prefix, ...command, "--team", "PACK", ...(json ? ["--json"] : [])], scratch,
-            { ...extra, NODE_OPTIONS: `--import=${faultProgram}` }, 1);
+            { ...extra, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${faultProgram}`].filter(Boolean).join(" ") }, 1);
           assert.match(receipt, /unconfirmed["\s]*:\s*1/); assert.match(receipt, /import_incomplete/);
           const item = (await pm.get(converted.rows[0].id)).item;
           assert.match(item.title!, /Partially persisted command/); assert.equal(item.status, "open"); boundaryProcessChecks++;
@@ -319,6 +320,7 @@ fs.rename = async (from, to) => {
         const plan = await run(mode.bin, [...prefix, "linear", "export", "--dry-run", ...(json ? ["--json"] : [])], scratch, mode.vars, 1);
         assert.match(plan, /import_conflict/); boundaryProcessChecks++;
       }
+      assertNoCliTelemetry(vars.HOME, mode.name);
       results.push({ hostVersion, mode: mode.name, boundaryProcessChecks, passed: true, nativePoints: 5, declaredMinutes: 240, jsonBytes: Buffer.byteLength(raw), ownershipJsonBytes: Buffer.byteLength(ownershipRaw), ownershipUnchanged: true, legacyTerminalProjection: true, peerInterleavings: interleavings, retainedOrRetriedIdentities: 1 + restoredAliases * 2, sdkPayloadChecks: sdkContract.checks, assignmentReadbacks: sdkContract.ids.length, simulationChecks: 6, refusedProjectionChecks: 2, commands: commandCount - commandsBefore });
       process.stdout.write(`${hostVersion} ${mode.name}: passed\n`);
     }

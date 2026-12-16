@@ -1,0 +1,47 @@
+id: pm-linear-github-18076be0368a-283
+title: "Flaky CI Deep: network.test.ts cleanup fails with ENOTEMPTY while pm CLI telemetry still writes into the test HOME"
+description: "GH issue #283: https://github.com/unbraind/pm-linear/issues/283 · author @unbraind · created 2026-12-16T11:45:22Z · updated 2026-12-16T11:45:22Z"
+type: Issue
+status: open
+priority: 2
+tags[2]: "gh:unbraind/pm-linear#283","github_author:unbraind"
+created_at: "2026-12-16T11:45:22Z"
+updated_at: "2026-12-16T15:14:56.853Z"
+author: pm-github
+comments[7]{created_at,author,text}:
+  "2026-12-16T14:25:28.417Z",codex-agent,"Reproduced telemetry writes with outbound connects blocked. The installed fixture constructs an allowlisted child environment that drops both disable flags and test context. Pinned pm package install and linear sync queue telemetry, then detached telemetry-flush.js workers can outlive those commands. Audit covers direct test fixtures and the packed npm and Bun launchers."
+  "2026-12-16T14:29:55.026Z",codex-agent,"Node 22 reproduced the exact ENOTEMPTY in the old cleanup with one controlled late filesystem write. In 12 unforced traces the same workers and spool were observable, but the test finished without a surfaced cleanup error. All reproduction traffic was blocked at the syscall boundary. Shared fixture environment now forces both opt-outs across direct pm, installed extension, test launchers, and packed npm/Bun modes. Callers await command completion and cleanup has a finite retry backstop."
+  "2026-12-16T14:31:30.581Z",codex-agent,"Behavioral reverts in a disposable copy failed independently for dropping the installed CLI env on package install and sync, dropping either flag from the shared environment, and setting cleanup back to the default zero retries. The restored focused tests passed 3/3 with outbound traffic blocked. The retry helper also removed the fixture root with a real controlled write immediately before rmdir."
+  "2026-12-16T14:42:23.381Z",codex-agent,"Packed ownership acceptance passed in all five layouts with the pinned CLI, covering 70 source-refusal dispatches, 140 literal-refusal dispatches, and TOON round trips with no telemetry state. The first targeted run at standalone full depth was stopped during the dependency-closure generated corpus. The same 19-file command is running in the PR workflow's existing PM_TEST_DEPTH=quick mode. Test definitions and coverage settings are unchanged."
+  "2026-12-16T14:56:41.398Z",codex-agent,Packed estimate acceptance passed all five layouts with the minimum SDK 2026.10.24. At the pinned 2026.12.14 host it stopped on the same private SDK path hard-coded on origin/main. The public SDK export resolves successfully. Follow-up pm-linear-b0uz tracks the separate consumer path defect. The pinned ownership acceptance was independently green through all five layouts.
+  "2026-12-16T15:09:28.637Z",codex-agent,"The initial quick-depth linked run completed 119 passing tests and zero assertion failures before the runner deadline. The unfinished nine files were recorded and resumed at the same CI depth. Packed pinned estimate verification in a disposable copy using the public SDK export passed all five layouts and 415 consumer commands, including the no-telemetry assertions."
+  "2026-12-16T15:14:53.375Z",codex-agent,"Local targeted evidence on Node 22.23.4 at PR CI quick depth covers all 19 selected files: 119 passes before the linked runner deadline, then 181 of 181 in the resumed nine-file run, zero assertion failures or skips. Typecheck, test typecheck, lint, duplication (0 clones), and docstrings (108 declarations) passed. Coverage and release gates are delegated to CI. Branch run index: https://github.com/unbraind/pm-linear/actions?query=branch%3Afix%2Ftest-telemetry-cleanup-1216"
+files[12]{path,scope}:
+  test/atomic.test.ts,project
+  test/branch-coverage.test.ts,project
+  test/cli-fixture.test.ts,project
+  test/estimate-packed-acceptance.ts,project
+  test/network.test.ts,project
+  test/ownership-packed-acceptance.ts,project
+  test/ownership.test.ts,project
+  test/prepare-merge-driver.test.ts,project
+  test/support/cli-fixture.ts,project
+  test/support/installed-cli.ts,project
+  test/support/linear-fixtures.ts,project
+  test/verify-release-changelog-date.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-concurrency=1 test/atomic.test.ts test/branch-coverage.test.ts test/ci-codeql.test.ts test/cli-fixture.test.ts test/commands.test.ts test/dependency-closure.test.ts test/estimate-units.test.ts test/forward-import.test.ts test/identity-audit.test.ts test/import-boundaries.test.ts test/import-isolation-budget.test.ts test/literal-values.test.ts test/network.test.ts test/ownership.test.ts test/prepare-merge-driver.test.ts test/schema-drift.test.ts test/sync-result-contract.test.ts test/thread-capture.test.ts test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-16T14:30:16.046Z",local_mutation,fix/test-telemetry-cleanup-1216
+  node --test --test-concurrency=1 test/import-isolation-budget.test.ts test/literal-values.test.ts test/network.test.ts test/ownership.test.ts test/prepare-merge-driver.test.ts test/schema-drift.test.ts test/sync-result-contract.test.ts test/thread-capture.test.ts test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-16T15:04:19.972Z",local_mutation,fix/test-telemetry-cleanup-1216
+docs[1]{path,scope}:
+  README.md,project
+github_close_reason: ""
+github_closed_at: ""
+github_created_at: "2026-12-16T11:45:22Z"
+github_link_only: false
+github_number: 283
+github_release: ""
+github_state: open
+github_state_reason: unspecified
+github_updated_at: "2026-12-16T11:45:22Z"
+github_url: "https://github.com/unbraind/pm-linear/issues/283"
+body: "The scheduled CI Deep run on 2026-12-15 failed in the **Full npm release gate** (Node 22, hosted): https://github.com/unbraind/pm-linear/actions/runs/49660008153\n\n```\ntest at test/network.test.ts:708:1\n✖ the preflight override injects a USAGE sentinel when LINEAR_API_KEY is missing (1114.650846ms)\n  Error: ENOTEMPTY: directory not empty, rmdir '<tmp>/pm-linear-net-*/test-home/.pm-cli/runtime/telemetry'\n```\n\nThe test passed; its cleanup removed the temporary HOME while something kept writing into `.pm-cli/runtime/telemetry`. That directory existing at all means the pm CLI subprocesses these tests spawn run with telemetry enabled.\n\nExpected:\n- Test subprocesses run with `PM_TELEMETRY_DISABLED=1` and `PM_SENTRY_DISABLED=1` (shared helper, so every spawn inherits it), so tests neither write telemetry state nor send events.\n- Find any other test that spawns the CLI without that environment.\n- Temp-directory cleanup must not fail a passing test on a late writer: wait for spawned processes to exit, then remove (bounded `maxRetries` as a backstop, not the fix).\n- A regression test that fails without the fix (for example: assert no `.pm-cli/runtime/telemetry` directory is created by a spawned run)."
