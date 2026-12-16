@@ -20,12 +20,12 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { assertNoCliTelemetry, spawnFixturePm } from "./support/cli-fixture.ts";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { assertReceiptFields, commandError, onBody, createWorkspaceItem, managedWorkspace, withLinearEnv, workspaceDispatch, makeHarnessGetter, PM_BIN, PM_SPAWN_OPTS, freshWorkspace, itemCount, issue, issuesPage, withEnv, defaultSchemaResponse, listen, closeServer, getPort } from "./support/linear-fixtures.ts";
+import { assertReceiptFields, commandError, onBody, createWorkspaceItem, managedWorkspace, withLinearEnv, workspaceDispatch, makeHarnessGetter, freshWorkspace, itemCount, issue, issuesPage, withEnv, defaultSchemaResponse, listen, closeServer, getPort } from "./support/linear-fixtures.ts";
 
 
 import { installLinearCli } from "./support/installed-cli.ts";
@@ -586,19 +586,15 @@ test("export --push includes deadline fields for both create and update", async 
     return { body: mutationOk(`ENG-DUE-${mutations}`) };
   });
   const { root, dispatch } = await networkWorkspace(t, server);
-  const linked = spawnSync(
-    PM_BIN,
+  const linked = spawnFixturePm(
     [
       "--path", root, "create", "--title", "Linked due", "--status", "open", "--priority", "1",
       "--description", "[linear] linear_id=lin-due linear_url=https://linear.app/ENG-DUE",
       "--body", "linked", "--deadline", "2026-01-03", "--assignee", "ada@example.com",
     ],
-    PM_SPAWN_OPTS,
   );
-  const fresh = spawnSync(
-    PM_BIN,
+  const fresh = spawnFixturePm(
     ["--path", root, "create", "--title", "Fresh due", "--status", "open", "--priority", "1", "--description", "fresh", "--deadline", "2026-01-04", "--assignee", "ada@example.com"],
-    PM_SPAWN_OPTS,
   );
   assert.equal(linked.status, 0, linked.stderr);
   assert.equal(fresh.status, 0, fresh.stderr);
@@ -637,7 +633,7 @@ test("export --push isolates a per-item mutation failure and continues the batch
   });
   const root = managedWorkspace(t, "pm-linear-net-", server);
   for (const title of ["A", "B"]) {
-    const add = spawnSync(PM_BIN, ["--path", root, "create", "--title", `Item ${title}`, "--status", "open", "--priority", "2", "--description", "fresh"], PM_SPAWN_OPTS);
+    const add = spawnFixturePm(["--path", root, "create", "--title", `Item ${title}`, "--status", "open", "--priority", "2", "--description", "fresh"]);
     assert.strictEqual(add.status, 0, `pm create failed: ${add.stderr}`);
   }
   const harness = await getHarness();
@@ -665,7 +661,7 @@ test("identity export class: duplicate native provenance is retained for reads b
   for (const title of ["Duplicate A", "Duplicate B", "Independent"]) {
     const args = ["--path", root, "create", "--title", title, "--parent", "none"];
     if (title.startsWith("Duplicate")) args.push("--description", "[linear] linear_id=remote-duplicate linear_url=https://linear.app/issue/ENG-duplicate");
-    const created = spawnSync(PM_BIN, args, PM_SPAWN_OPTS); assert.equal(created.status, 0, created.stderr);
+    const created = spawnFixturePm(args); assert.equal(created.status, 0, created.stderr);
   }
   const harness = await getHarness();
   await withLinearEnv(server.url, async () => {
@@ -721,15 +717,20 @@ test("the preflight override injects a USAGE sentinel when LINEAR_API_KEY is mis
       { code: "unknown_option", message: /__linear_preflight_error/ },
     );
     const run = await installLinearCli(root);
-    await assert.rejects(
-      run(["linear", "sync", "--team", "ENG", "--json"]),
-      (error: unknown) => {
-        assert.ok(error instanceof Error && "code" in error && "stdout" in error && "stderr" in error);
-        assert.equal(error.code, 2);
-        assert.match(String(error.stdout) + String(error.stderr), /LINEAR_API_KEY is not set/);
-        return true;
-      },
-    );
+    const home = path.join(root, "test-home");
+    assertNoCliTelemetry(home, "package install");
+    for (const format of [[], ["--json"]]) {
+      await assert.rejects(
+        run(["linear", "sync", "--team", "ENG", ...format]),
+        (error: unknown) => {
+          assert.ok(error instanceof Error && "code" in error && "stdout" in error && "stderr" in error);
+          assert.equal(error.code, 2);
+          assert.match(String(error.stdout) + String(error.stderr), /LINEAR_API_KEY is not set/);
+          return true;
+        },
+      );
+      assertNoCliTelemetry(home, "linear sync");
+    }
   });
 });
 

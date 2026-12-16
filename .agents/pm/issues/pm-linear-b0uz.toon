@@ -1,0 +1,18 @@
+id: pm-linear-b0uz
+title: Resolve the public SDK export in packed estimate acceptance
+description: "test/estimate-packed-acceptance.ts generates an SDK consumer with a direct import of dist/sdk/index.js. This path is absent in the pinned pm CLI 2026.12.14, so the script fails with ERR_MODULE_NOT_FOUND after its five minimum-host layouts pass. The identical private path is present on origin/main. The public @unbrained/pm-cli/sdk export loads successfully and resolves to dist/cli-bundle/sdk.js in the pinned package. Discovered during pm-linear-github-18076be0368a-283."
+type: Issue
+status: open
+priority: 2
+tags[2]: packed-acceptance,tests
+created_at: "2026-12-16T14:55:45.970Z"
+updated_at: "2026-12-16T15:09:06.633Z"
+author: codex-agent
+acceptance_criteria: "Resolve the SDK through the installed package public export. Pass all packed estimate layouts on both the declared minimum and pinned SDK, preserving each existing assertion."
+comments[1]{created_at,author,text}:
+  "2026-12-16T15:09:06.633Z",codex-agent,"In a disposable copy, resolving @unbrained/pm-cli/sdk from the installed consumer with createRequire(local package manifest).resolve passed all five pinned-host estimate layouts. The tracked script retains the original path for a separate fix. Minimum-host layouts passed as tracked."
+files[1]{path,scope}:
+  test/estimate-packed-acceptance.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node test/estimate-packed-acceptance.ts,project,codex-agent,"2026-12-16T14:56:37.362Z",local_mutation,fix/test-telemetry-cleanup-1216
+body: ""

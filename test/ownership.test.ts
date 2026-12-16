@@ -62,6 +62,7 @@ import {
 
 import { referenceLifecycle } from "./native-reference.ts";
 import { installLinearCli } from "./support/installed-cli.ts";
+import { removeCliFixture } from "./support/cli-fixture.ts";
 
 /** Provider issue with every native mapped field, including null clearing coordinates. */
 function issue(): LinearIssue & { updatedAt: string } {
@@ -100,7 +101,7 @@ async function fixture(t: TestContext) {
       res.end((request.query.includes("issues(") ? state.rawIssuesBody : undefined) ?? state.rawBody ?? JSON.stringify({ data, errors: state.errors }));
     })(); });
   });
-  await attachFixtureProvider(t, server, isolatedTrackerEnv(root), () => rm(root, { recursive: true, force: true }));
+  await attachFixtureProvider(t, server, isolatedTrackerEnv(root), () => removeCliFixture(root));
   return { root, pm, id, state, options: { item: id } satisfies LinearOwnershipOptions };
 }
 

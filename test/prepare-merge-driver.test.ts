@@ -8,6 +8,7 @@
  * `npm ci` registered cannot mask a launcher that registers none.
  */
 import assert from "node:assert/strict";
+import { cliFixtureEnv } from "./support/cli-fixture.ts";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -68,7 +69,7 @@ function stubPm(name: string, status: number, body = ""): string {
 
 /** Run the launcher as npm's `prepare` hook would: as the entry point, from `cwd`, with `path` as PATH. */
 function prepare(cwd: string, path: string): SpawnSyncReturns<string> {
-  return spawnSync(process.execPath, [launcher], { cwd, encoding: "utf8", env: { ...process.env, PATH: path, NODE_PATH: "" } });
+  return spawnSync(process.execPath, [launcher], { cwd, encoding: "utf8", env: cliFixtureEnv({ ...process.env, PATH: path, NODE_PATH: "" }) });
 }
 
 /** The merge drivers registered in a checkout's LOCAL Git config, by name. */
@@ -137,7 +138,7 @@ test("a looping lookup path preserves the original installer error", () => {
   const result = spawnSync(process.execPath, [launcher], {
     cwd: directory,
     encoding: "utf8",
-    env: { ...process.env, PATH: hostPath, NODE_PATH: lookup },
+    env: cliFixtureEnv({ ...process.env, PATH: hostPath, NODE_PATH: lookup }),
   });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Cannot find module 'pm-ops\/merge-driver\/prepare'/);

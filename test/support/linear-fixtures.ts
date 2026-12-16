@@ -1,7 +1,7 @@
 /** Shared loopback provider, real workspace and extension-dispatch test helpers. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { removeCliFixture, spawnFixturePm } from "./cli-fixture.ts";
 import { mkdtemp, readFile, rm, symlink } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -10,14 +10,12 @@ import { PmClient, getHistoryPath, locateItem, readLocatedItem, readSettings } f
 import { createExtensionTestHarness, type ExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
 import extension, { CommandError, buildItemPlan, type LinearIssue } from "../../index.ts";
 
-export const PM_BIN = process.platform === "win32" ? "pm.cmd" : "pm";
-export const PM_SPAWN_OPTS = { encoding: "utf-8" as const, shell: process.platform === "win32" };
 export const completePage = { hasNextPage: false, endCursor: null };
 
 /** Start a real pm workspace under a suite-specific temporary prefix. */
 export function freshWorkspace(prefix: string): string {
   const root = mkdtempSync(join(tmpdir(), prefix));
-  const init = spawnSync(PM_BIN, ["--path", root, "init", "test"], PM_SPAWN_OPTS);
+  const init = spawnFixturePm(["--path", root, "init", "test"]);
   assert.strictEqual(init.status, 0, `pm init failed: ${init.error?.message ?? init.stderr}`);
   return root;
 }
@@ -25,7 +23,7 @@ export function freshWorkspace(prefix: string): string {
 /** Count items via the actual pm executable. */
 export function itemCount(root: string): number {
   const args = ["--path", root, "list-all", "--json", "--full", "--limit", "100"];
-  const result = spawnSync(PM_BIN, args, PM_SPAWN_OPTS);
+  const result = spawnFixturePm(args);
   assert.strictEqual(result.status, 0, `pm list-all failed: ${result.stderr}`);
   const parsed = JSON.parse(result.stdout) as { items?: unknown[] };
   return parsed.items?.length ?? 0;
@@ -143,14 +141,14 @@ export function managedWorkspace(
   const root = freshWorkspace(prefix);
   t.after(async () => {
     try { await server?.close(); }
-    finally { rmSync(root, { recursive: true, force: true }); }
+    finally { await removeCliFixture(root); }
   });
   return root;
 }
 
 /** Seed a real tracker with one CLI-created item. */
 export function createWorkspaceItem(root: string, title: string, fields: string[]): void {
-  const result = spawnSync(PM_BIN, ["--path", root, "create", "--title", title, ...fields], PM_SPAWN_OPTS);
+  const result = spawnFixturePm(["--path", root, "create", "--title", title, ...fields]);
   assert.strictEqual(result.status, 0, `pm create failed: ${result.stderr}`);
 }
 

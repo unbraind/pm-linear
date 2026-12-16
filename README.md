@@ -610,6 +610,11 @@ The compiled output lands in `dist/index.js`, which is the entry point reference
 
 Run `npm run lint` and `npm run duplication` to check the source, scripts, and tests with the fleet policy from `pm-ops`. The duplication check rejects any clone found at the canonical 50-token minimum. Both checks run in `release:check`, including in CI.
 
+When a test launches pm, use `spawnFixturePm` or wrap its child environment with
+`cliFixtureEnv` from `test/support/cli-fixture.ts`. This disables telemetry and
+Sentry even for isolated HOMEs and packed npm and Bun fixtures. Await command
+completion before removing the fixture directory.
+
 ---
 
 ## License

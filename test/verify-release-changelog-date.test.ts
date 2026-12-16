@@ -8,6 +8,7 @@ import test from "node:test";
 import { PmClient } from "@unbrained/pm-cli/sdk";
 import { main as sharedMain, verify as sharedVerify } from "pm-ops/release-changelog-date";
 import { main, verify } from "../scripts/verify-release-changelog-date.ts";
+import { cliFixtureEnv } from "./support/cli-fixture.ts";
 import { withEnv } from "./support/linear-fixtures.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -18,12 +19,12 @@ test("the launcher re-exports the shared verify and main", () => {
   assert.equal(main, sharedMain);
 });
 
-test("the launcher passes on this checkout as-is", () => {
+test("the launcher passes on this checkout as-is", async () => withEnv(cliFixtureEnv({}), async () => {
   const { failures } = verify(root, today);
   assert.deepEqual(failures, [], failures.join("\n"));
-  const output = execFileSync(process.execPath, ["scripts/verify-release-changelog-date.ts"], { cwd: root, encoding: "utf8" });
+  const output = execFileSync(process.execPath, ["scripts/verify-release-changelog-date.ts"], { cwd: root, encoding: "utf8", env: cliFixtureEnv() });
   assert.match(output, /^ok - the flag changes the heading:/m);
-});
+}));
 
 const fixtureDay = "2026-01-03";
 const dateFromVersion = /(?<!\S)--date-from-version(?!\S)/gu;
@@ -80,13 +81,11 @@ test("the launcher accepts changelog hooks pinned by release preparation", async
   const inherited = Object.fromEntries(Object.keys(process.env)
     .filter((key) => /^(?:GIT|PM)_/i.test(key))
     .map((key) => [key, undefined]));
-  await withEnv({
+  await withEnv(cliFixtureEnv({
     ...inherited,
     GIT_CONFIG_GLOBAL: devNull,
     GIT_CONFIG_NOSYSTEM: "1",
-    PM_TELEMETRY_DISABLED: "1",
-    PM_SENTRY_DISABLED: "1",
-  }, async () => {
+  }), async () => {
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd: fixture });
     const pm = new PmClient({ cwd: fixture, pmRoot: join(fixture, ".agents/pm"), noExtensions: true, author: "fixture" });
     await pm.init("Pinned changelog");

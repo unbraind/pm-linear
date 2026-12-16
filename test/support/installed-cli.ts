@@ -3,6 +3,7 @@ import { cp, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { cliFixtureEnv } from "./cli-fixture.ts";
 
 /** Install the built extension in an owned fixture tracker and return its CLI runner. */
 export async function installLinearCli(root: string) {
@@ -13,12 +14,12 @@ export async function installLinearCli(root: string) {
   await cp(resolve("manifest.json"), join(source, "manifest.json"));
   const exec = promisify(execFile);
 
-  /** Dispatch with an isolated home and only the supplied synthetic provider credentials. */
+  /** Run to process close with an isolated home and only synthetic provider credentials. */
   function run(args: string[], provider: { key?: string; url?: string } = {}) {
     return exec(process.execPath, [cli, "--pm-path", root, ...args], {
       cwd: root,
       timeout: 60_000,
-      env: {
+      env: cliFixtureEnv({
         HOME: join(root, "test-home"),
         PATH: root,
         PM_AUTHOR: "fixture",
@@ -26,7 +27,7 @@ export async function installLinearCli(root: string) {
         NODE_OPTIONS: process.env.NODE_OPTIONS,
         LINEAR_API_KEY: provider.key,
         LINEAR_API_BASE_URL: provider.url,
-      },
+      }),
     });
   }
 
