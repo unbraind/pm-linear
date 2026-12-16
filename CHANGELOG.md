@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Flaky CI Deep: network.test.ts cleanup fails with ENOTEMPTY while pm CLI telemetry still writes into the test HOME ([pm-linear-github-18076be0368a-283](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-283.toon))
+
 ## 2026.12.16 - 2026-12-16
 
 ### Dependencies
