@@ -1,15 +1,16 @@
 id: pm-linear-github-18076be0368a-283
 title: "Flaky CI Deep: network.test.ts cleanup fails with ENOTEMPTY while pm CLI telemetry still writes into the test HOME"
-description: "GH issue #283: https://github.com/unbraind/pm-linear/issues/283 · author @unbraind · created 2026-12-16T11:45:22Z · updated 2026-12-16T11:45:22Z"
+description: "GH issue #283: https://github.com/unbraind/pm-linear/issues/283 · author @unbraind · state reason completed · created 2026-12-16T11:45:22Z · updated 2026-12-16T15:59:10Z"
 type: Issue
 status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-linear#283","github_author:unbraind"
 created_at: "2026-12-16T11:45:22Z"
-updated_at: "2026-12-16T16:01:30.977Z"
-closed_at: "2026-12-16T16:01:30.874Z"
-completed_at: "2026-12-16T16:01:30.874Z"
+updated_at: "2026-12-17T09:53:09.764Z"
+closed_at: "2026-12-16T15:59:10Z"
+completed_at: "2026-12-16T15:59:10Z"
 author: pm-github
+release: v2026.12.17
 resolution: Implemented and merged in #284 (7420ed2).
 expected_result: The change described by this item is on main.
 actual_result: "Merged in #284 as 7420ed2; checks successful at head 3f1f68e: CodeQL, codeql, test (22), test (26)."
@@ -39,15 +40,15 @@ tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=1 test/import-isolation-budget.test.ts test/literal-values.test.ts test/network.test.ts test/ownership.test.ts test/prepare-merge-driver.test.ts test/schema-drift.test.ts test/sync-result-contract.test.ts test/thread-capture.test.ts test/verify-release-changelog-date.test.ts,project,codex-agent,"2026-12-16T15:04:19.972Z",local_mutation,fix/test-telemetry-cleanup-1216
 docs[1]{path,scope}:
   README.md,project
-close_reason: "Delivered by #284 \"Prevent telemetry writes from Linear test subprocesses\" (merged as 7420ed2). Checks successful at the PR head 3f1f68e: CodeQL, codeql, test (22), test (26)."
-github_close_reason: ""
-github_closed_at: ""
+close_reason: "Closed on GitHub as completed on 2026-12-16T15:59:10Z; closing PR https://github.com/unbraind/pm-linear/pull/284 (\"Prevent telemetry writes from Linear test subprocesses\")"
+github_close_reason: "Closed on GitHub as completed on 2026-12-16T15:59:10Z; closing PR https://github.com/unbraind/pm-linear/pull/284 (\"Prevent telemetry writes from Linear test subprocesses\")"
+github_closed_at: "2026-12-16T15:59:10Z"
 github_created_at: "2026-12-16T11:45:22Z"
 github_link_only: false
 github_number: 283
-github_release: ""
-github_state: open
-github_state_reason: unspecified
-github_updated_at: "2026-12-16T11:45:22Z"
+github_release: v2026.12.17
+github_state: closed
+github_state_reason: completed
+github_updated_at: "2026-12-16T15:59:10Z"
 github_url: "https://github.com/unbraind/pm-linear/issues/283"
 body: "The scheduled CI Deep run on 2026-12-15 failed in the **Full npm release gate** (Node 22, hosted): https://github.com/unbraind/pm-linear/actions/runs/49660008153\n\n```\ntest at test/network.test.ts:708:1\n✖ the preflight override injects a USAGE sentinel when LINEAR_API_KEY is missing (1114.650846ms)\n  Error: ENOTEMPTY: directory not empty, rmdir '<tmp>/pm-linear-net-*/test-home/.pm-cli/runtime/telemetry'\n```\n\nThe test passed; its cleanup removed the temporary HOME while something kept writing into `.pm-cli/runtime/telemetry`. That directory existing at all means the pm CLI subprocesses these tests spawn run with telemetry enabled.\n\nExpected:\n- Test subprocesses run with `PM_TELEMETRY_DISABLED=1` and `PM_SENTRY_DISABLED=1` (shared helper, so every spawn inherits it), so tests neither write telemetry state nor send events.\n- Find any other test that spawns the CLI without that environment.\n- Temp-directory cleanup must not fail a passing test on a late writer: wait for spawned processes to exit, then remove (bounded `maxRetries` as a backstop, not the fix).\n- A regression test that fails without the fix (for example: assert no `.pm-cli/runtime/telemetry` directory is created by a spawned run)."
