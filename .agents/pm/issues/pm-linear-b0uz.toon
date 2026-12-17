@@ -6,13 +6,24 @@ status: open
 priority: 2
 tags[2]: packed-acceptance,tests
 created_at: "2026-12-16T14:55:45.970Z"
-updated_at: "2026-12-16T15:09:06.633Z"
+updated_at: "2026-12-17T02:02:35.141Z"
 author: codex-agent
 acceptance_criteria: "Resolve the SDK through the installed package public export. Pass all packed estimate layouts on both the declared minimum and pinned SDK, preserving each existing assertion."
-comments[1]{created_at,author,text}:
+comments[6]{created_at,author,text}:
   "2026-12-16T15:09:06.633Z",codex-agent,"In a disposable copy, resolving @unbrained/pm-cli/sdk from the installed consumer with createRequire(local package manifest).resolve passed all five pinned-host estimate layouts. The tracked script retains the original path for a separate fix. Minimum-host layouts passed as tracked."
-files[1]{path,scope}:
+  "2026-12-17T01:24:22.563Z",codex-agent,"The repository audit also found a hard-coded pm CLI executable in test/support/installed-cli.ts. In a disposable copy of the pinned host, relocating the executable and updating its package.json bin declaration made both referencing CLI tests fail with MODULE_NOT_FOUND at the old path. The fixture will read the public bin declaration, and the packed SDK consumer will use the public ESM specifier from inside the installed host project."
+  "2026-12-17T01:28:10.743Z",codex-agent,"SDK revert proof: unchanged main d246e7b exited 1 in node test/estimate-packed-acceptance.ts. All five 2026.10.24 layouts passed, then the first pinned 2026.12.14 generated SDK consumer failed with ERR_MODULE_NOT_FOUND at the private SDK file. The consumer now lives inside the installed host project and imports @unbrained/pm-cli/sdk through ESM package exports. Every existing assertion is retained."
+  "2026-12-17T01:49:19.653Z",codex-agent,"Pinned packed acceptance passed 10 of 10 layouts across 2026.10.24 and 2026.12.14, with 310 SDK checks and 200 process boundary checks. CLI fixture revert proof: both tests failed against the relocated host with the old launcher and both passed after resolving bin.pm from the public package manifest."
+  "2026-12-17T01:55:15.732Z",codex-agent,"Latest npm host 2026.12.15 passed the same 10 layouts, including the 2026.10.24 minimum, through the pinned CLI linked-test runner in a disposable tracker. The repository scan found no additional private host imports. Typecheck, test compilation, lint and strict tracker health passed locally."
+  "2026-12-17T02:02:31.850Z",codex-agent,"Both referencing test files passed all 71 tests, including all 500 ownership sequences. In the relocated-host copy, reverting only the CLI fixture brought back both MODULE_NOT_FOUND failures. Restoring the fix returned both to passing. The packed acceptance runner and the existing JSON and TOON assertions remain intact."
+files[2]{path,scope}:
   test/estimate-packed-acceptance.ts,project
-tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  test/support/installed-cli.ts,project
+tests[4]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node test/estimate-packed-acceptance.ts,project,codex-agent,"2026-12-16T14:56:37.362Z",local_mutation,fix/test-telemetry-cleanup-1216
+  LINEAR_ACCEPTANCE_HOST_VERSION=2026.12.15 node test/estimate-packed-acceptance.ts,project,codex-agent,"2026-12-17T01:24:27.599Z",local_mutation,fix/packed-sdk-public-export-1217
+  npm run build && node --test --test-concurrency=1 test/network.test.ts test/ownership.test.ts,project,codex-agent,"2026-12-17T01:24:30.439Z",local_mutation,fix/packed-sdk-public-export-1217
+  node --test --test-concurrency=1 test/identity-audit.test.ts,project,codex-agent,"2026-12-17T01:29:10.839Z",local_mutation,fix/packed-sdk-public-export-1217
+docs[1]{path,scope}:
+  docs/estimate-units.md,project
 body: ""
