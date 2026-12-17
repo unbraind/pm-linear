@@ -2,13 +2,18 @@ id: pm-linear-b0uz
 title: Resolve the public SDK export in packed estimate acceptance
 description: "test/estimate-packed-acceptance.ts generates an SDK consumer with a direct import of dist/sdk/index.js. This path is absent in the pinned pm CLI 2026.12.14, so the script fails with ERR_MODULE_NOT_FOUND after its five minimum-host layouts pass. The identical private path is present on origin/main. The public @unbrained/pm-cli/sdk export loads successfully and resolves to dist/cli-bundle/sdk.js in the pinned package. Discovered during pm-linear-github-18076be0368a-283."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[2]: packed-acceptance,tests
 created_at: "2026-12-16T14:55:45.970Z"
-updated_at: "2026-12-17T02:02:35.141Z"
+updated_at: "2026-12-17T02:18:14.099Z"
+closed_at: "2026-12-17T02:18:14.019Z"
+completed_at: "2026-12-17T02:16:44.000Z"
 author: codex-agent
 acceptance_criteria: "Resolve the SDK through the installed package public export. Pass all packed estimate layouts on both the declared minimum and pinned SDK, preserving each existing assertion."
+resolution: Implemented and merged in #287 (6b8a507).
+expected_result: The change described by this item is on main.
+actual_result: "Merged in #287 as 6b8a507; checks successful at head 6de5084: CodeQL, codeql, test (22), test (26)."
 comments[6]{created_at,author,text}:
   "2026-12-16T15:09:06.633Z",codex-agent,"In a disposable copy, resolving @unbrained/pm-cli/sdk from the installed consumer with createRequire(local package manifest).resolve passed all five pinned-host estimate layouts. The tracked script retains the original path for a separate fix. Minimum-host layouts passed as tracked."
   "2026-12-17T01:24:22.563Z",codex-agent,"The repository audit also found a hard-coded pm CLI executable in test/support/installed-cli.ts. In a disposable copy of the pinned host, relocating the executable and updating its package.json bin declaration made both referencing CLI tests fail with MODULE_NOT_FOUND at the old path. The fixture will read the public bin declaration, and the packed SDK consumer will use the public ESM specifier from inside the installed host project."
@@ -26,4 +31,5 @@ tests[4]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   node --test --test-concurrency=1 test/identity-audit.test.ts,project,codex-agent,"2026-12-17T01:29:10.839Z",local_mutation,fix/packed-sdk-public-export-1217
 docs[1]{path,scope}:
   docs/estimate-units.md,project
+close_reason: "Delivered by #287 \"Resolve the public SDK export in packed estimate acceptance\" (merged as 6b8a507). Checks successful at the PR head 6de5084: CodeQL, codeql, test (22), test (26)."
 body: ""
