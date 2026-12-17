@@ -137,6 +137,14 @@ produce no tombstones, so a retry recognizes completed items and applies only
 remaining differences. The declared host minimum remains 2026.10.24 in npm and the
 manifest, with its development SDK pin unchanged. Packed acceptance covers that
 minimum and current host in all five supported installation layouts.
+The SDK consumer is generated inside the installed host project and imports its
+public `@unbrained/pm-cli/sdk` export. Run acceptance with the repository pin or
+select the current npm version after installing the repository dependencies.
+
+```bash
+node test/estimate-packed-acceptance.ts
+LINEAR_ACCEPTANCE_HOST_VERSION="$(npm view @unbrained/pm-cli version)" node test/estimate-packed-acceptance.ts
+```
 
 `linear ownership` acquires the same complete issue fields as import, then runs
 the production import coordinator in an isolated copy. It retains the item's

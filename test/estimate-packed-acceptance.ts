@@ -98,14 +98,16 @@ try {
       await new PmClient({ pmRoot: sdkRoot, noExtensions: true, author: "fixture" }).init("sdk-contract");
       const sdkPrefix = [...mode.args, "--pm-path", sdkRoot];
       await run(mode.bin, [...sdkPrefix, "package", "install", source, "--project"], scratch, mode.vars);
-      const sdkInput = join(scratch, "sdk-input.json"), sdkProgram = join(scratch, "sdk-consumer.mjs");
+      const sdkInput = join(scratch, "sdk-input.json");
+      // Resolve the public SDK export from the installed host project.
+      const sdkProgram = join(local, "sdk-consumer.mjs");
       await writeFile(sdkInput, JSON.stringify(issue));
       const sdkEntry = pathToFileURL(join(sdkRoot, "extensions", "pm-linear", "dist", "index.js")).href;
       await writeFile(sdkProgram, `import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
-import { locateItem, PmClient } from ${JSON.stringify(pathToFileURL(join(local, "node_modules/@unbrained/pm-cli/dist/sdk/index.js")).href)};
+import { locateItem, PmClient } from "@unbrained/pm-cli/sdk";
 import { buildItemPlan, syncLinearIssues, importLinearAtomic, importLinearForwardOnly } from ${JSON.stringify(sdkEntry)};
 const root = process.argv[2], original = JSON.parse(await readFile(process.argv[3], "utf8"));
 let checks = 0; const ids = [];

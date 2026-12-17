@@ -1,14 +1,17 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir } from "node:fs/promises";
+import { cp, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { cliFixtureEnv } from "./cli-fixture.ts";
 
 /** Install the built extension in an owned fixture tracker and return its CLI runner. */
 export async function installLinearCli(root: string) {
   const source = join(root, "package-source");
-  const cli = resolve("node_modules/@unbrained/pm-cli/dist/cli.js");
+  const manifestUrl = new URL(import.meta.resolve("@unbrained/pm-cli/package.json"));
+  const manifest = JSON.parse(await readFile(manifestUrl, "utf8")) as { bin: { pm: string } };
+  const cli = fileURLToPath(new URL(manifest.bin.pm, manifestUrl));
   await mkdir(source);
   await cp(resolve("dist"), join(source, "dist"), { recursive: true });
   await cp(resolve("manifest.json"), join(source, "manifest.json"));
