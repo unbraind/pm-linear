@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.18 - 2026-12-18
+
+### Closed
+
+- Closed: Preserve published changelog sections through the 2026.12.12 toolchain bump ([pm-linear-github-18076be0368a-279](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-github-18076be0368a-279.toon))
+
 ## 2026.12.17 - 2026-12-17
 
 ### Fixed
