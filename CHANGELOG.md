@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026.12.19 - 2026-12-19
+
+### Dependencies
+
+- Bump @babel/eslint-parser ([#291](https://github.com/unbraind/pm-linear/pull/291))
+
 ## 2026.12.18 - 2026-12-18
 
 ### Closed
