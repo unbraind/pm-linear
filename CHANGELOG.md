@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026.12.23 - 2026-12-23
+## Unreleased
 
 ### Fixed
 
 - Authenticate CI release lookups and continue merged releases from their tag ([pm-linear-ci-token-continuation](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ci-token-continuation.toon))
+
+### Dependencies
+
+- Bump pm-changelog
+
+## 2026.12.23 - 2026-12-23
 
 ### Dependencies
 
