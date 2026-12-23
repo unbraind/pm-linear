@@ -95,6 +95,8 @@ jobs:
       # existing README/docs, shipped changelog and public commit contracts.
       - name: Check documentation and tracker changes
         if: steps.changes.outputs.code != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           npm run changelog:check
           npm run verify:release-changelog-date
@@ -103,10 +105,14 @@ jobs:
 
       - name: Engines floor tests
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 22
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: npm test
 
       - name: Quick npm release gate
         if: steps.changes.outputs.code == 'true' && matrix.node-version == 26
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: env GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 npm run release:check
 
       # Packed scripts are standalone; smoke the installed Bun paths here.

@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+### Fixed
+
+- Authenticate CI release lookups and continue merged releases from their tag ([pm-linear-ci-token-continuation](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ci-token-continuation.toon))
+
 ### Dependencies
 
-- Bump the dependencies group across 1 directory with 2 updates
+- Bump the dependencies group across 1 directory with 2 updates ([#298](https://github.com/unbraind/pm-linear/pull/298))
 
 ## 2026.12.22 - 2026-12-22
 
