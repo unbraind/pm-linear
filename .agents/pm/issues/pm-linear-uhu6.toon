@@ -2,14 +2,22 @@ id: pm-linear-uhu6
 title: Legacy Linear upsert to a closed status omits the required close reason
 description: "Offline real-tracker reproduction during issue 134 tests: seed a closed item with Linear provenance, feed a synthetic completed Linear issue through syncLinearIssues without atomic mode, and the update subprocess fails under governance.require_close_reason because its arguments have no close reason. Atomic import supplies an explicit close mutation reason. This is independent of whole-corpus reading; no provider access or credentials were used."
 type: Issue
-status: open
+status: closed
 priority: 2
 tags[3]: governance,linear,terminal-status
 created_at: "2026-10-07T11:57:30.772Z"
-updated_at: "2026-10-07T11:58:54.348Z"
+updated_at: "2026-12-24T16:40:32.868Z"
+closed_at: "2026-12-24T16:40:32.807Z"
+completed_at: "2026-10-30T09:24:56.000Z"
 author: codex-sol
+release: v2026.11.01
+repro_steps: The description and the first comments of this item record how the problem was reproduced before the fix.
+resolution: The forward-only writer supplied a close reason when it applied a terminal Linear status through the SDK.
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: index.ts:2907; test/estimate-units.test.ts:635"
 files[1]{path,scope}:
   index.ts,project
 docs[1]{path,scope}:
   README.md,project
+close_reason: The forward-only writer supplied a close reason when it applied a terminal Linear status through the SDK.
 body: ""

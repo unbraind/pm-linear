@@ -2,9 +2,20 @@
 
 ## Unreleased
 
+### Fixed
+
+- Legacy Linear upsert to a closed status omits the required close reason ([pm-linear-uhu6](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-uhu6.toon)) (recorded late, declared release v2026.11.01)
+
+### Other
+
+- Adopt pm-cli 2026.11.23 host-aligned SDK behaviour ([pm-linear-sdk-host-alignment-1122](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-sdk-host-alignment-1122.toon)) (recorded late, declared release v2026.11.23)
+- Adopt the released reusable Daily Release caller ([pm-linear-release-caller-rollout](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-release-caller-rollout.toon)) (recorded late, declared release v2026.11.16)
+- Keep dependency bullets when a closed item covers a release window ([pm-linear-lg6p](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-lg6p.toon)) (recorded late, declared release v2026.11.23)
+- Use the unbrained commit identity ([pm-linear-identity-unbrained](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-identity-unbrained.toon)) (recorded late, declared release v2026.11.20)
+
 ### Dependencies
 
-- Bump the pm-toolchain group with 2 updates
+- Bump the pm-toolchain group with 2 updates ([#306](https://github.com/unbraind/pm-linear/pull/306))
 
 ## 2026.12.24 - 2026-12-24
 

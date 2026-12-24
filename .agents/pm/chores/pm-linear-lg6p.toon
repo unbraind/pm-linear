@@ -2,14 +2,20 @@ id: pm-linear-lg6p
 title: Keep dependency bullets when a closed item covers a release window
 description: "Review-thread follow-up from the 2026-11-14 sweep PR rebase: the pinned pm-changelog generator renders the git-derived Dependencies section only for windows without closed tracker items, so evidenced closures covering a window replace its published dependency bullets. Consider opting the changelog generation into dependency-updates rendering so published dependency entries survive alongside item notes."
 type: Chore
-status: in_progress
+status: closed
 priority: 3
 tags[3]: changelog,"gh:unbraind/pm-linear#237",maintenance
 created_at: "2026-11-16T15:08:47.085Z"
-updated_at: "2026-11-23T22:42:00.265Z"
+updated_at: "2026-12-24T16:40:12.945Z"
+closed_at: "2026-12-24T16:40:12.819Z"
+completed_at: "2026-11-23T17:50:12.000Z"
 author: pi-glm
 estimated_minutes: 30
 acceptance_criteria: "A decision records whether changelog:full should render git-derived dependency bullets alongside item-covered windows; any script change regenerates and checks the changelog and passes release gates"
+release: v2026.11.23
+resolution: "Changelog generation and checks kept published dependency bullets alongside tracker notes, with a regression for the flag."
+expected_result: The acceptance criteria of this item are met on main.
+actual_result: "Checked on main on 2026-12-23: package.json:35; test/release-workflow.test.ts:84; CHANGELOG.md"
 comments[14]{created_at,author,text}:
   "2026-11-16T15:21:51.823Z",codex-sol,"Verified the unresolved dependency-note review against published tag v2026.11.11: dependency PRs 216, 214, 210, 211, 212 are present there. The configured changelog:full omits --dependency-updates; the pinned generator enriches item-covered windows only with that option. A persistent fix requires package-script or generator changes, outside the authorized tracker/changelog scope. Reused this follow-up; no review reply or resolution was sent."
   "2026-11-23T09:52:02.667Z",codex-agent,"Closure follow-up: changelog dependency updates. Verify against current main and the existing PR head before recording the result."
@@ -40,4 +46,5 @@ tests[6]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
 docs[2]{path,scope}:
   CHANGELOG.md,project
   README.md,project
+close_reason: "Changelog generation and checks kept published dependency bullets alongside tracker notes, with a regression for the flag."
 body: ""
