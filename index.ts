@@ -951,9 +951,10 @@ async function fetchAllLinearIssues(
 // Linear GraphQL client (native Node.js http/https — no external deps)
 //
 // Robustness: a per-request timeout (default 30s) and exponential backoff retry
-// on transient failures (HTTP 429 + 5xx), honoring a Retry-After header when
-// present. A retriable HTTP status is surfaced as a RetriableHttpError so the
-// retry wrapper can decide; everything else resolves/rejects immediately.
+// on transient failures (HTTP 429 + 5xx, reset connections), honoring a
+// Retry-After header when present. A retriable HTTP status is surfaced as a
+// RetriableHttpError so the retry wrapper can decide. Creating an issue is
+// repeated only after a 429: any other failure may follow a completed write.
 // ---------------------------------------------------------------------------
 const DEFAULT_LINEAR_API_BASE_URL = "https://api.linear.app/graphql";
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -1137,6 +1138,8 @@ function linearRequestOnce<TData>(
             req.destroy(new Error("Linear response exceeds the declared transport bound"));
           } else chunks.push(chunk);
         });
+        // Without this, a connection dropped during the body settles nothing.
+        res.on("error", reject);
         res.on("end", () => {
           if (status === 429 || (status >= 500 && status <= 599)) {
             reject(
@@ -1181,29 +1184,42 @@ const sleep = (ms: number): Promise<void> =>
 /**
  * Send a Linear GraphQL request with bounded exponential-backoff retry.
  *
- * Retries only transient failures (429 and 5xx, surfaced as RetriableHttpError)
- * up to `MAX_RETRIES` attempts, honoring Retry-After. Permanent auth failures
+ * Retries only transient failures (429, 5xx and timeouts, surfaced as
+ * RetriableHttpError, and reset connections) up to `MAX_RETRIES` attempts,
+ * honoring Retry-After. A request that must not run twice is retried only after
+ * a 429, which Linear refused before running it. Permanent auth failures
  * and GraphQL errors are converted into actionable `CommandError` instances with
  * specific exit codes rather than opaque rejections.
  *
  * @param apiKey - The Linear API key sent as the Authorization header.
  * @param query - The GraphQL query document.
  * @param variables - The GraphQL variables for the query.
+ * @param repeatable - False for a request that must not run twice.
  * @returns The parsed response envelope.
  */
 async function linearRequest<TData>(
   apiKey: string,
   query: string,
-  variables: Record<string, unknown>
+  variables: Record<string, unknown>,
+  repeatable = true,
 ): Promise<LinearResponse<TData>> {
   let lastErr: unknown;
+  let uncertain = false;
+  let attempts = 0;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     try {
       return await linearRequestOnce<TData>(apiKey, query, variables);
     } catch (err) {
       lastErr = err;
-      if (!(err instanceof RetriableHttpError) || attempt === MAX_RETRIES) break;
-      await sleep(backoffDelayMs(attempt, err.retryAfterMs));
+      const refused = err instanceof RetriableHttpError && err.status === 429;
+      const transient = err instanceof RetriableHttpError || (err as NodeJS.ErrnoException).code === "ECONNRESET";
+      if (!(repeatable ? transient : refused) || attempt === MAX_RETRIES) {
+        // Nothing reached Linear while the connection was still being opened.
+        uncertain = !repeatable && !refused && !["connect", "getaddrinfo"].includes(String((err as NodeJS.ErrnoException).syscall));
+        attempts = attempt + 1;
+        break;
+      }
+      await sleep(backoffDelayMs(attempt, err instanceof RetriableHttpError ? err.retryAfterMs : undefined));
     }
   }
   // A permanent auth failure (HTTP 401/403) gets a clear, actionable message
@@ -1222,9 +1238,9 @@ async function linearRequest<TData>(
   }
   const msg =
     lastErr instanceof RetriableHttpError
-      ? `Linear API unavailable after ${MAX_RETRIES + 1} attempts (HTTP ${lastErr.status || "timeout"})`
+      ? `Linear API unavailable after ${attempts} attempt${attempts === 1 ? "" : "s"} (HTTP ${lastErr.status || "timeout"})`
       : `Linear request failed: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`;
-  throw new CommandError(msg);
+  throw new CommandError(uncertain ? `${msg}. Linear may have created the issue; check it there before you export again.` : msg);
 }
 
 // ---------------------------------------------------------------------------
@@ -4881,7 +4897,7 @@ export default defineExtension({
           // Only the GraphQL error envelope is consumed, not the mutation data.
           const resp = linkedId
             ? await linearRequest<unknown>(apiKey, ISSUE_UPDATE_MUTATION, { id: linkedId, input })
-            : await linearRequest<unknown>(apiKey, ISSUE_CREATE_MUTATION, { input });
+            : await linearRequest<unknown>(apiKey, ISSUE_CREATE_MUTATION, { input }, false);
           if (resp.errors?.length) {
             const mutation = linkedId ? "issueUpdate" : "issueCreate";
             throw new Error(`Linear ${mutation} failed: ${resp.errors.map((e) => e.message).join("; ")}`);

@@ -1,0 +1,28 @@
+id: pm-linear-23ct
+title: An export can create the same Linear issue twice after a timeout or server error
+description: "Every GraphQL request is repeated up to four times after a timeout or a 5xx answer, including issueCreate. Linear may already have created the issue. A connection dropped during the answer never ends the request."
+type: Issue
+status: closed
+priority: 1
+tags[2]: export,transport
+created_at: "2026-12-25T23:01:55.882Z"
+updated_at: "2026-12-25T23:01:59.345Z"
+deadline: "2027-01-01T23:01:55.882Z"
+closed_at: "2026-12-25T23:01:59.321Z"
+completed_at: "2026-12-25T23:01:59.321Z"
+author: claude-orchestrator
+estimated_minutes: 60
+acceptance_criteria: An issueCreate is sent again only after a rate limit. Every other failure after it was sent says that Linear may have created the issue. Reads and updates are repeated after a dropped connection.
+severity: high
+repro_steps: Export a new item. Let the server answer the first issueCreate with a 502 or not at all.
+resolution: "The retry loop knows which requests must not run twice, and the client handles errors of the response."
+expected_result: One issueCreate request and an error that names the uncertainty.
+actual_result: Five new tests with a real HTTP server pass. Four of them fail on the old code; the fifth confirms the unchanged rate limit handling.
+component: transport
+files[2]{path,scope}:
+  index.ts,project
+  test/network.test.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/network.test.ts,project,900,claude-orchestrator,"2026-12-25T23:01:57.544Z",local_mutation,fix/no-repeated-issue-create
+close_reason: "Fixed exports that could create the same Linear issue twice after a timeout or server error. A new issue is requested again only if Linear refused the request because of its rate limit. Otherwise the error says that Linear may have created the issue. Commands no longer stop without a result when the connection drops, and reads and updates are repeated in that case."
+body: Found while the same transport fault was fixed in pm-jira (pm-jira-tls-idle-reuse).

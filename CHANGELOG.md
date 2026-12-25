@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- An export can create the same Linear issue twice after a timeout or server error ([pm-linear-23ct](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-23ct.toon))
+
 ## 2026.12.25 - 2026-12-25
 
 ### Fixed
