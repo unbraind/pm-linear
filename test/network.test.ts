@@ -21,6 +21,8 @@
 
 import assert from "node:assert/strict";
 import { assertNoCliTelemetry, spawnFixturePm } from "./support/cli-fixture.ts";
+import dns from "node:dns";
+import { once } from "node:events";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -48,6 +50,8 @@ interface LinearResponseSpec {
   headers?: Record<string, string | string[]>;
   body?: string;
   hang?: boolean;
+  /** Drop the connection after the first bytes of the body. */
+  cut?: boolean;
 }
 
 /**
@@ -107,6 +111,11 @@ async function startLinearServer(respond: LinearResponder): Promise<LinearTestSe
       // response connection prevents stale keep-alive sockets from surviving
       // into the next server-backed test and being reset during teardown.
       res.setHeader("Connection", "close");
+      if (spec.cut) {
+        res.writeHead(spec.status ?? 200, { ...spec.headers, "Content-Length": 99 });
+        res.write("{", () => setTimeout(() => res.destroy(), 20));
+        return;
+      }
       res.writeHead(spec.status ?? 200, spec.headers);
       res.end(spec.body ?? "");
     }, "buffer");
@@ -276,6 +285,13 @@ test("a per-request timeout is retried as a timeout and eventually exhausted", a
   const server = await startLinearServer(() => ({ hang: true }));
   const root = managedWorkspace(t, "pm-linear-net-", server);
   await assertSyncRejects(root, server.url, /Linear API unavailable after 5 attempts \(HTTP timeout\)/, { LINEAR_REQUEST_TIMEOUT_MS: "40" });
+});
+
+test("a read whose response is dropped is sent again", { timeout: 60_000 }, async (t) => {
+  const server = await startLinearServer((_body, index) => index === 0 ? { cut: true } : { body: issuesPage([issue("ENG-1")]) });
+  const root = managedWorkspace(t, "pm-linear-net-", server);
+  assert.equal((await syncNetwork(root, server.url)).synced, 1);
+  assert.equal(server.received.length, 2);
 });
 
 /** Check that endpoint failures become typed schema diagnostics. */
@@ -552,6 +568,78 @@ test("export --push creates fresh issues and updates linked issues through the r
     assert.equal(r.skipped, 0);
   });
   assert.ok(mutationCalls >= 2, "create + update mutations both sent");
+});
+
+/** Push one unlinked item, check the receipt and return what the command wrote to stderr. */
+async function pushFreshItem(t: TestContext, server: LinearTestServer, receipt: Record<string, unknown>): Promise<string> {
+  const { root, dispatch } = await networkWorkspace(t, server);
+  createWorkspaceItem(root, "Fresh idea", ["--status", "open", "--priority", "2", "--description", "fresh"]);
+  const errors: string[] = [];
+  t.mock.method(console, "error", (text: string) => { errors.push(text); });
+  await withLinearEnv(server.url, async () => {
+    assertReceiptFields((await dispatch.exporter({ push: true, team: "ENG" })).result, receipt);
+  }, { LINEAR_REQUEST_TIMEOUT_MS: "1000" });
+  return errors.join("\n");
+}
+
+for (const [title, failure, requests, message] of [
+  ["a dropped response", { cut: true }, 1, /Linear request failed: aborted\. Linear may have created the issue/],
+  ["a timeout", { hang: true }, 1, /unavailable after 1 attempt \(HTTP timeout\)\. Linear may have created the issue/],
+  ["a gateway error", { status: 502, body: "{}" }, 1, /unavailable after 1 attempt \(HTTP 502\)\. Linear may have created the issue/],
+  ["a rate limit", { status: 429, headers: { "retry-after": "0" }, body: "{}" }, 2, undefined],
+  ["a rate limit with a dropped body", { status: 429, headers: { "retry-after": "0" }, cut: true }, 2, undefined],
+] satisfies Array<[string, LinearResponseSpec, number, RegExp | undefined]>) {
+  test(`export --push sends an issueCreate ${requests === 1 ? "only once" : "again"} after ${title}`, { timeout: 60_000 }, async (t) => {
+    let creates = 0;
+    const server = await startLinearServer(({ query }) => {
+      if (query?.includes("teams(")) return { body: teamResponse() };
+      return creates++ === 0 ? failure : { body: mutationOk("ENG-NEW") };
+    });
+    const errors = await pushFreshItem(t, server, { created: requests - 1, skipped: 2 - requests });
+    assert.equal(creates, requests);
+    if (message) assert.match(errors, message);
+  });
+}
+
+for (const host of ["127.0.0.1", "localhost"]) {
+  test(`export --push does not call an issueCreate uncertain when ${host} refuses the connection`, async (t) => {
+    // Node reports two addresses that both refuse as one bundled error.
+    const lookup = dns.lookup;
+    t.mock.method(dns, "lookup", ((name: string, options: dns.LookupAllOptions, done: (error: null, found: dns.LookupAddress[]) => void) => {
+      if (name !== "localhost") { Reflect.apply(lookup, dns, [name, options, done]); return; }
+      process.nextTick(() => { done(null, [{ address: "::1", family: 6 }, { address: "127.0.0.1", family: 4 }]); });
+    }) as typeof dns.lookup);
+    const server = await startLinearServer(() => {
+      process.env["LINEAR_API_BASE_URL"] = `http://${host}:1`;
+      return { body: teamResponse() };
+    });
+    const errors = await pushFreshItem(t, server, { created: 0, skipped: 1 });
+    assert.match(errors, /Failed to push item .*Linear request failed/);
+    assert.doesNotMatch(errors, /may have created/);
+  });
+}
+
+test("an interrupted 401 answer is still an auth failure", async (t) => {
+  const server = await startLinearServer(() => ({ status: 401, cut: true }));
+  const root = managedWorkspace(t, "pm-linear-net-", server);
+  await assertSyncRejects(root, server.url, /rejected the API key \(HTTP 401\)/);
+  assert.equal(server.received.length, 1);
+});
+
+test("an error answer whose body never ends does not keep the connection open", { timeout: 60_000 }, async (t) => {
+  let closed: Promise<unknown> | undefined;
+  const server = http.createServer((req, res) => {
+    closed ??= once(res, "close");
+    res.writeHead(401);
+    const writing = setInterval(() => res.write("{"), 10);
+    res.on("close", () => { clearInterval(writing); });
+    req.resume();
+  });
+  await listen(server);
+  const root = managedWorkspace(t, "pm-linear-net-");
+  t.after(() => closeServer(server));
+  await assertSyncRejects(root, `http://127.0.0.1:${getPort(server)}`, /access_denied/);
+  await closed;
 });
 
 const partialTeam = {
