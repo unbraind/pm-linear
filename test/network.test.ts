@@ -22,6 +22,7 @@
 import assert from "node:assert/strict";
 import { assertNoCliTelemetry, spawnFixturePm } from "./support/cli-fixture.ts";
 import dns from "node:dns";
+import { once } from "node:events";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -623,6 +624,22 @@ test("an interrupted 401 answer is still an auth failure", async (t) => {
   const root = managedWorkspace(t, "pm-linear-net-", server);
   await assertSyncRejects(root, server.url, /rejected the API key \(HTTP 401\)/);
   assert.equal(server.received.length, 1);
+});
+
+test("an error answer whose body never ends does not keep the connection open", { timeout: 60_000 }, async (t) => {
+  let closed: Promise<unknown> | undefined;
+  const server = http.createServer((req, res) => {
+    closed ??= once(res, "close");
+    res.writeHead(401);
+    const writing = setInterval(() => res.write("{"), 10);
+    res.on("close", () => { clearInterval(writing); });
+    req.resume();
+  });
+  await listen(server);
+  const root = managedWorkspace(t, "pm-linear-net-");
+  t.after(() => closeServer(server));
+  await assertSyncRejects(root, `http://127.0.0.1:${getPort(server)}`, /access_denied/);
+  await closed;
 });
 
 const partialTeam = {

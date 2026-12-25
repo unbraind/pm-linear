@@ -1132,9 +1132,11 @@ function linearRequestOnce<TData>(
         const status = res.statusCode ?? 0;
         // These answers are complete with their headers. Waiting for the body
         // would lose the status when the connection drops or stalls there.
+        // The connection is closed, because a body that never ends would keep
+        // the process alive.
         if (status === 429 || (status >= 500 && status <= 599)) {
           reject(new RetriableHttpError(status, parseRetryAfter(res.headers["retry-after"])));
-          res.resume();
+          res.destroy();
           return;
         }
         // 401/403 are permanent auth failures, not transient — never retry.
@@ -1144,7 +1146,7 @@ function linearRequestOnce<TData>(
         // "Failed to parse Linear response" / generic wrap.
         if (status === 401 || status === 403) {
           reject(new AuthHttpError(status));
-          res.resume();
+          res.destroy();
           return;
         }
         const chunks: Buffer[] = [];
