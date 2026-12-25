@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags[2]: export,transport
 created_at: "2026-12-25T23:01:55.882Z"
-updated_at: "2026-12-25T23:01:59.345Z"
+updated_at: "2026-12-25T23:18:52.240Z"
 deadline: "2027-01-01T23:01:55.882Z"
 closed_at: "2026-12-25T23:01:59.321Z"
 completed_at: "2026-12-25T23:01:59.321Z"
@@ -19,6 +19,8 @@ resolution: "The retry loop knows which requests must not run twice, and the cli
 expected_result: One issueCreate request and an error that names the uncertainty.
 actual_result: Five new tests with a real HTTP server pass. Four of them fail on the old code; the fifth confirms the unchanged rate limit handling.
 component: transport
+comments[1]{created_at,author,text}:
+  "2026-12-25T23:18:52.239Z",claude-orchestrator,"The status decides as soon as the headers arrive, so a 429, 5xx, 401 or 403 answer counts even if its body never arrives. A host whose addresses all refuse the connection is not reported as uncertain."
 files[2]{path,scope}:
   index.ts,project
   test/network.test.ts,project

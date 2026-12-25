@@ -1130,6 +1130,23 @@ function linearRequestOnce<TData>(
     const request = endpoint.useTls ? https.request : http.request;
     const req = request(requestOptions, (res) => {
         const status = res.statusCode ?? 0;
+        // These answers are complete with their headers. Waiting for the body
+        // would lose the status when the connection drops or stalls there.
+        if (status === 429 || (status >= 500 && status <= 599)) {
+          reject(new RetriableHttpError(status, parseRetryAfter(res.headers["retry-after"])));
+          res.resume();
+          return;
+        }
+        // 401/403 are permanent auth failures, not transient — never retry.
+        // Linear returns these at the HTTP layer (the body is an error JSON,
+        // not a GraphQL response), so surface a typed error that linearRequest
+        // converts into a clear, actionable message rather than a confusing
+        // "Failed to parse Linear response" / generic wrap.
+        if (status === 401 || status === 403) {
+          reject(new AuthHttpError(status));
+          res.resume();
+          return;
+        }
         const chunks: Buffer[] = [];
         let receivedBytes = 0;
         res.on("data", (chunk: Buffer) => {
@@ -1141,21 +1158,6 @@ function linearRequestOnce<TData>(
         // Without this, a connection dropped during the body settles nothing.
         res.on("error", reject);
         res.on("end", () => {
-          if (status === 429 || (status >= 500 && status <= 599)) {
-            reject(
-              new RetriableHttpError(status, parseRetryAfter(res.headers["retry-after"]))
-            );
-            return;
-          }
-          // 401/403 are permanent auth failures, not transient — never retry.
-          // Linear returns these at the HTTP layer (the body is an error JSON,
-          // not a GraphQL response), so surface a typed error that linearRequest
-          // converts into a clear, actionable message rather than a confusing
-          // "Failed to parse Linear response" / generic wrap.
-          if (status === 401 || status === 403) {
-            reject(new AuthHttpError(status));
-            return;
-          }
           try {
             const raw = Buffer.concat(chunks).toString("utf8");
             const envelope: unknown = JSON.parse(raw);
@@ -1180,6 +1182,11 @@ function linearRequestOnce<TData>(
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((r) => { setTimeout(r, ms); });
+
+/** Whether no connection was opened; Node bundles the errors when a host has several addresses. */
+const neverConnected = (error: unknown): boolean =>
+  (error instanceof AggregateError ? error.errors : [error])
+    .every((cause: NodeJS.ErrnoException) => ["connect", "getaddrinfo"].includes(String(cause.syscall)));
 
 /**
  * Send a Linear GraphQL request with bounded exponential-backoff retry.
@@ -1214,8 +1221,7 @@ async function linearRequest<TData>(
       const refused = err instanceof RetriableHttpError && err.status === 429;
       const transient = err instanceof RetriableHttpError || (err as NodeJS.ErrnoException).code === "ECONNRESET";
       if (!(repeatable ? transient : refused) || attempt === MAX_RETRIES) {
-        // Nothing reached Linear while the connection was still being opened.
-        uncertain = !repeatable && !refused && !["connect", "getaddrinfo"].includes(String((err as NodeJS.ErrnoException).syscall));
+        uncertain = !repeatable && !refused && !neverConnected(err);
         attempts = attempt + 1;
         break;
       }
