@@ -8,7 +8,7 @@
 
 ### Other
 
-- Close delivered pm items and reserve in progress for active work (2026-10-24) ([pm-linear-r2ay](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-r2ay.toon)) (recorded late, declared release v2026.10.25)
+- Close delivered pm items and reserve in progress for active work (2026-10-24) ([pm-linear-r2ay](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-r2ay.toon)) (recorded late, declared release v2026.11.23)
 
 ## 2026.12.25 - 2026-12-25
 
