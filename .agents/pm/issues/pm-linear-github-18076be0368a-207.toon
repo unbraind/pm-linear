@@ -6,7 +6,7 @@ status: closed
 priority: 2
 tags[2]: "gh:unbraind/pm-linear#207","github_author:unbraind"
 created_at: "2026-11-04T16:42:34Z"
-updated_at: "2026-12-06T11:54:03.332Z"
+updated_at: "2026-12-26T10:09:27.336Z"
 closed_at: "2026-11-05T17:03:02Z"
 completed_at: "2026-11-05T17:03:02Z"
 author: pm-github
@@ -19,7 +19,7 @@ github_closed_at: "2026-11-05T17:03:02Z"
 github_created_at: "2026-11-04T16:42:34Z"
 github_link_only: false
 github_number: 207
-github_release: v2026.11.11
+github_release: ""
 github_state: closed
 github_state_reason: completed
 github_updated_at: "2026-11-05T17:03:02Z"
