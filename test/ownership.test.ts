@@ -496,7 +496,7 @@ test("review class: nullable and omitted provider objects round-trip through imp
   for (const type of ["duplicate", "cancelled", "mystery"]) {
     state.issue = { ...native, state: { name: "Canceled", type } };
     const { report, dry } = await projectAndPreview(root, options);
-    assert.equal(dry.prepared?.[0].status, "closed");
+    assert.equal(dry.prepared?.[0].status, "canceled");
     assert.equal(report.ok, true);
   }
   for (const cycle of [undefined, null, { name: null }, { name: "" }, { name: " Sprint Ω " }]) {

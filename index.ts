@@ -476,16 +476,17 @@ export function normalizeDueDate(deadline: string | undefined): string | undefin
 // ---------------------------------------------------------------------------
 /** Map a Linear workflow state to a pm status. The state type decides first; only
  * when it is none of the known types is the state name searched for "in progress",
- * "blocked", "done" or "canceled". Completed, canceled, cancelled and duplicate
- * state types all become `closed`; anything unrecognized is `open`. */
+ * "blocked", "done" or "canceled". Canceled and duplicate issues become `canceled`,
+ * because nobody did that work; anything unrecognized is `open`. */
 function mapStatus(
   stateType: string,
   stateName: string
-): "open" | "in_progress" | "closed" | "blocked" {
+): "open" | "in_progress" | "closed" | "blocked" | "canceled" {
   const type = stateType.toLowerCase();
   const name = stateName.toLowerCase();
 
-  if (type === "completed" || type === "canceled" || type === "cancelled" || type === "duplicate") return "closed";
+  if (type === "completed") return "closed";
+  if (type === "canceled" || type === "cancelled" || type === "duplicate") return "canceled";
   if (type === "started") return "in_progress";
 
   // Fallback: match on state name
@@ -493,7 +494,7 @@ function mapStatus(
     return "in_progress";
   if (name.includes("blocked")) return "blocked";
   if (name.includes("done") || name.includes("completed")) return "closed";
-  if (name.includes("canceled") || name.includes("cancelled")) return "closed";
+  if (name.includes("canceled") || name.includes("cancelled")) return "canceled";
 
   return "open"; // triage / backlog / unstarted
 }
@@ -580,6 +581,7 @@ const DEFAULT_PM_TO_LINEAR_STATE: Record<string, string> = {
   in_progress: "In Progress",
   blocked: "In Progress",
   closed: "Done",
+  canceled: "Canceled",
 };
 
 /**
@@ -1970,7 +1972,7 @@ export async function previewLinearOwnership(options: LinearOwnershipOptions, pm
     if (!key || !target || normalizedMap.has(key)) throw new LinearOwnershipRefusal("invalid_input", "Use unambiguous state mappings to statuses in the configured SDK registry.");
     normalizedMap.set(key, target);
   }
-  const mapping = schemaDigest({ projection: "linear-import-v5-forward-only", configuration: view.configuration, statusMap: [...normalizedMap].sort(([a], [b]) => compareSchemaKeys(a, b)) });
+  const mapping = schemaDigest({ projection: "linear-import-v6-forward-only", configuration: view.configuration, statusMap: [...normalizedMap].sort(([a], [b]) => compareSchemaKeys(a, b)) });
   /** The same SDK canonicalizer used by persistence handles status aliases and metadata. */
   function project(item: PmItem): Map<LinearOwnershipField, string> {
     const document = sdk.canonicalDocument({ metadata: { id: local!.id!, type: "Task", title: "", status: "open", created_at: "", updated_at: "", description: "", ...item } as ItemMetadata, body: item.body ?? "" }, { schema: view.settings.schema });

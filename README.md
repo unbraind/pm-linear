@@ -533,17 +533,23 @@ export LINEAR_DEFAULT_TEAM=ENG
 
 ### Status
 
-The importer maps every Linear issue to one of pm's four statuses —
-`open`, `in_progress`, `closed`, `blocked`:
+The importer maps every Linear issue to one of these pm statuses — `open`,
+`in_progress`, `blocked`, `closed`, `canceled`:
 
 | Linear state type / name | pm status |
 |--------------------------|-----------|
 | type `started` (In Progress, In Review) | `in_progress` |
-| type `completed` / `canceled` / `duplicate` (also legacy `cancelled`) | `closed` |
+| type `completed` | `closed` |
+| type `canceled` / `duplicate` (also legacy `cancelled`) | `canceled` |
 | name contains "in progress" / "in review" | `in_progress` |
 | name contains "blocked" | `blocked` |
-| name contains "done" / "completed" / "canceled" / "cancelled" | `closed` |
+| name contains "done" / "completed" | `closed` |
+| name contains "canceled" / "cancelled" | `canceled` |
 | everything else (Todo, Backlog, Triage, unstarted) | `open` |
+
+Work that Linear canceled does not count as done. Items from an older import,
+which closed them, become canceled with the next sync. To keep the old mapping, map each such state
+of your team, for example `--status-map "Canceled=closed"`.
 
 A `--status-map "Linear State=pm_status,…"` overrides this heuristic
 (matched **case-insensitively** on the Linear state name) and is inverted to

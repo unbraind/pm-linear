@@ -132,8 +132,9 @@ test("import mapping covers priority cases, state-name fallbacks, and ignored fi
   assert.equal(resolveStatus("unstarted", "In Review", {}), "in_progress");
   assert.equal(resolveStatus("unstarted", "Blocked by dependency", {}), "blocked");
   assert.equal(resolveStatus("unstarted", "Done", {}), "closed");
-  assert.equal(resolveStatus("unstarted", "Cancelled", {}), "closed");
-  assert.equal(resolveStatus("cancelled", "Anything", {}), "closed");
+  assert.equal(resolveStatus("unstarted", "Cancelled", {}), "canceled");
+  assert.equal(resolveStatus("canceled", "Won't fix", { "won't fix": "closed" }), "closed", "a map brings the old mapping back");
+  assert.equal(resolveStatus("cancelled", "Anything", {}), "canceled");
   assert.equal(resolveStatus("completed", "Anything", {}), "closed");
 
   assert.equal(buildItemPlan(issue({ description: null }), {}).body, "");

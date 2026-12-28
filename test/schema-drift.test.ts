@@ -282,7 +282,7 @@ test("schema-version is enforced by sync and both importer commands", async (t) 
 
 for (const [type, name] of [["canceled", "Retired"], ["duplicate", "Duplicate"], ["unknown", "Canceled"]]) {
   test(`canonical Linear terminal mapping ${type}/${name}`, () => {
-    assert.equal(resolveStatus(type, name, {}), "closed");
+    assert.equal(resolveStatus(type, name, {}), "canceled");
   });
 }
 
