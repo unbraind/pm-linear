@@ -720,6 +720,21 @@ export function fieldIsIgnored(
   return ownMappingValue(fieldMap, linearField.toLowerCase()) === "ignore";
 }
 
+/** Item values that `--map <field>=ignore` leaves as they are in an existing item. */
+const KEPT_BY_IGNORE = { title: "title", description: "body", status: "status", priority: "priority" } as const;
+type KeptValue = typeof KEPT_BY_IGNORE[keyof typeof KEPT_BY_IGNORE];
+
+/** The values of an existing item that this import must not touch. */
+function keptValues(fieldMap: Record<string, string> = {}): KeptValue[] {
+  return Object.entries(KEPT_BY_IGNORE).flatMap(([field, value]) => fieldIsIgnored(fieldMap, field) ? value : []);
+}
+
+/** The tags of an existing item that belong to an ignored field. Every tag that is no estimate or customer counts as a label. */
+function keptTags(fieldMap: Record<string, string>, tags: readonly string[]): string[] {
+  const field = (tag: string) => tag.startsWith("estimate:") || tag.startsWith(ESTIMATE_TAG) ? "estimate" : tag.startsWith("customer:") ? "customer" : "labels";
+  return tags.filter((tag) => fieldIsIgnored(fieldMap, field(tag)));
+}
+
 /** Resolve the pm target field for a given Linear field, honoring an override.
  * Returns the override, else the lowercased Linear field name itself; `ignore` also
  * yields the field name, because suppression is {@link fieldIsIgnored}'s decision. */
@@ -2944,18 +2959,21 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
         results.push({ id, linearId: entry.linearId, action: "skipped", code: "import_conflict", reason: "superseded", remedy: "Read the current item and retry with a fresh provider/base observation; dependent mutations were skipped." }); continue;
       }
       const source = current.document?.metadata;
-      const status = runtime.normalizeStatusInput(entry.status, registry);
+      const kept = source ? entry.kept ?? [] : [];
+      const status = kept.includes("status") ? source!.status : runtime.normalizeStatusInput(entry.status, registry);
       if (!status) throw new LinearEstimateRefusal("estimate_input_invalid", "Map provider states to the tracker's registered statuses before importing.");
       const mapped = linearImportOptions(entry);
       const deadline = entry.deadline ? new Date(entry.deadline).toISOString() : undefined;
-      const title = runtime.toNonEmptyImportString(entry.title)!;
+      const title = kept.includes("title") ? source!.title : runtime.toNonEmptyImportString(entry.title)!;
+      const priority = kept.includes("priority") ? source!.priority : entry.priority;
+      const body = kept.includes("body") ? current.document!.body : entry.body;
       const reason = source?.close_reason ?? `Linear issue ${entry.identifier} terminal`;
       // The SDK's primary close/cancel transitions release the assignee. Keep
       // that native lifecycle result stable on later field-only replays.
       const assignee = status === registry.close_status || status === registry.canceled_status ? undefined : entry.assignee;
       const desired = runtime.canonicalDocument({ metadata: { ...(source ?? {}), title, description: entry.description,
-        status, priority: entry.priority, tags: runtime.parseTags(mapped.tags), deadline, assignee } as ItemMetadata,
-        body: entry.body }, { schema: nativeSchema });
+        status, priority, tags: runtime.parseTags(mapped.tags), deadline, assignee } as ItemMetadata,
+        body }, { schema: nativeSchema });
       desiredState = desired;
       const observed = current.document ? runtime.canonicalDocument(current.document, { schema: nativeSchema }) : null;
       const values: PublicSdk.PmClientFullMutationOptions = {};
@@ -2966,7 +2984,7 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
         const value = key === "tags" ? linearTagInput(desired.metadata.tags ?? []) : desired.metadata[key];
         values[key] = value;
       }
-      if (!observed || desired.body !== observed.body) values.body = entry.body;
+      if (!observed || desired.body !== observed.body) values.body = body;
       if (unset.length) values.unset = unset;
       if (values.status && runtime.isTerminalStatus(status, registry)) values.closeReason = reason;
       if (observed && Object.keys(values).length === 0) { results.push({ id, linearId: entry.linearId, action: "unchanged" }); continue; }
@@ -3184,8 +3202,8 @@ export function indexItemsByLinearId(
 /** Resolved pm fields for one Linear issue, honoring --status-map and --map.
  * Pure + exported so the full Linear->pm field mapping is unit-testable in both
  * the real-write and dry-run paths (they share this single builder). A field
- * mapped to `ignore` gets a neutral value (untitled title, `open` status, Medium
- * priority, no tags) rather than being left as it is. */
+ * mapped to `ignore` has the value of a new item here (untitled title, `open` status,
+ * Medium priority); the import keeps what an existing item has. */
 export interface ItemPlan {
   title: string;
   body: string;
@@ -3203,8 +3221,9 @@ export interface ItemPlan {
 /** Build {@link ItemPlan} for one Linear issue, honoring --status-map and --map.
  * Pure + exported so the full Linear->pm field mapping is unit-testable in both
  * the real-write and dry-run paths (they share this single builder). A field
- * mapped to `ignore` gets a neutral value (untitled title, `open` status, Medium
- * priority, no tags) rather than being left as it is. */
+ * mapped to `ignore` has the value of a new item here (untitled title, `open` status,
+ * Medium priority); the import keeps what an existing item has. Tags of ignored fields
+ * are taken over from `previousTags`. */
 export function buildItemPlan(
   issue: LinearIssue,
   statusMap: Record<string, string>,
@@ -3229,9 +3248,8 @@ export function buildItemPlan(
   const priority = fieldIsIgnored(fieldMap, "priority")
     ? 3
     : mapPriority(issue.priority);
-  const tags = fieldIsIgnored(fieldMap, "labels")
-    ? []
-    : issue.labels.nodes.map((l) => encodeEstimateLabel(l.name, issue.id));
+  const tags = keptTags(fieldMap, previousTags);
+  if (!fieldIsIgnored(fieldMap, "labels")) tags.push(...issue.labels.nodes.map((l) => encodeEstimateLabel(l.name, issue.id)));
   // --project-map (additive): tag the item with its Linear project name (or a
   // mapped value). De-duplicated against existing label-derived tags.
   const projectTag = resolveProjectTag(issue.project?.name, projectMap);
@@ -3376,6 +3394,8 @@ export interface PreparedLinearImport {
   deadline?: string;
   assignee?: string;
   match?: PmItem;
+  /** Values that an existing item keeps, because the import ignores their Linear field. */
+  kept?: readonly KeptValue[];
 }
 
 /** Narrow one SDK export to a function, or fail with a usage error that names the
@@ -3713,6 +3733,7 @@ export async function syncLinearIssues(
       throw new LinearEstimateRefusal("estimate_scope_mismatch", "Declare a mapping for the fetched issue's exact team and current scale revision; review linear estimates before importing.");
     }
     const previousTags = ownMappingValue(existingByLinearId, issue.id)?.tags;
+    const kept = keptValues(options.fieldMap);
     const plan = buildItemPlan(
       issue,
       statusMap,
@@ -3732,6 +3753,7 @@ export async function syncLinearIssues(
       ...(plan.deadline ? { deadline: plan.deadline } : {}),
       ...(plan.assignee ? { assignee: plan.assignee } : {}),
       match: ownMappingValue(existingByLinearId, issue.id),
+      ...(kept.length ? { kept } : {}),
     });
   }
 

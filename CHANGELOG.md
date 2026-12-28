@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- A sync leaves ignored Linear fields of existing items alone ([pm-linear-ignore-keeps-values](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ignore-keeps-values.toon))
+
 ### Other
 
 - Describe the declarations that the docstring check did not see ([pm-linear-docstrings-after-interfaces](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/chores/pm-linear-docstrings-after-interfaces.toon))

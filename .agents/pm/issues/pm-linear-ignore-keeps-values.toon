@@ -1,0 +1,26 @@
+id: pm-linear-ignore-keeps-values
+title: A sync leaves ignored Linear fields of existing items alone
+description: "pm linear sync --map status=ignore opened every existing item again, closed ones included; title=ignore renamed items to (untitled), description=ignore emptied the body, labels=ignore removed all tags. Ignore reset the field instead of leaving it to pm."
+type: Issue
+status: closed
+priority: 1
+tags[2]: data-loss,sync
+created_at: "2026-12-28T01:09:58.238Z"
+updated_at: "2026-12-28T01:10:09.816Z"
+closed_at: "2026-12-28T01:10:07.797Z"
+completed_at: "2026-12-28T01:10:07.797Z"
+author: claude-orchestrator
+estimated_minutes: 60
+acceptance_criteria: "An existing item keeps title, body, status, priority and the tags of ignored fields; new items start with the documented values; without ignore Linear decides; assignee=ignore still clears, as documented"
+resolution: The import marks the values that ignored fields leave to pm and writes the item's own values; tags of ignored fields come from the item
+expected_result: A second sync with ignore changes none of the ignored fields
+actual_result: "Three new tests pass, among them a closed item that stays closed; the neighbouring suites pass"
+files[2]{path,scope,note}:
+  index.ts,project,"keptValues, keptTags and the write"
+  test/ignored-fields.test.ts,project,three tests
+tests[1]{command,scope,provenance{author,created_at,source_kind}}:
+  node --test test/ignored-fields.test.ts,project,claude-orchestrator,"2026-12-28T01:10:05.858Z",local_mutation
+docs[1]{path,scope,note}:
+  README.md,project,"What a new item gets, what an existing item keeps"
+close_reason: Ignored fields of existing items stay as they are
+body: "Found by a sync, work in pm, and a second sync with each ignore entry."
