@@ -45,6 +45,13 @@ export function issuesPage(nodes: LinearIssue[], opts: { hasNext?: boolean; endC
   return JSON.stringify({ data: { issues: { nodes, pageInfo } } });
 }
 
+/** Answer the read before an update with older values for every issue asked for; undefined when the request asks for something else. */
+export function olderIssues(variables: unknown): string | undefined {
+  const { ids } = (variables ?? {}) as { ids?: string[] };
+  const nodes = ids?.map((id) => ({ id, title: "Before", description: null, priority: 0, state: { name: "Todo", type: "unstarted" }, team: { key: "ENG" }, labels: { nodes: [] } }));
+  return nodes && JSON.stringify({ data: { issues: { nodes } } });
+}
+
 /** Supply the complete default schema for cases that exercise transport or dispatch. */
 export function defaultSchemaResponse(key: unknown): string {
   const node = {

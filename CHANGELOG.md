@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- A push sends only what changed in pm ([pm-linear-push-changed-fields](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-push-changed-fields.toon))
+
 ### Fixed
 
 - A push links new issues and leaves the identifier out of titles ([pm-linear-export-round-trip](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-export-round-trip.toon))

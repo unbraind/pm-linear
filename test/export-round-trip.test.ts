@@ -12,9 +12,9 @@ test("a second push updates the issue that the first one created", async (t) => 
   await sync();
   pm("create", "task", "Only in pm", "--description", "Why we do this");
   const { created, updated } = await push();
-  assert.deepEqual([created, updated], [1, 1]);
+  assert.deepEqual([created, updated], [1, 0]);
   const again = await push();
-  assert.deepEqual([again.created, again.updated, titles()], [0, 2, ["Title ENG-1", "Only in pm"]]);
+  assert.deepEqual([again.created, again.unchanged, titles()], [0, 2, ["Title ENG-1", "Only in pm"]]);
   assert.equal(issues[1]!.description, "Why we do this", "the words of the item, without the link");
   await sync();
   await push();

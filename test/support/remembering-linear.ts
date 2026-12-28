@@ -9,16 +9,29 @@ import { closeServer, defaultSchemaResponse, getPort, issue, issuesPage, listen,
 const getHarness = makeHarnessGetter();
 const STATES: Record<string, LinearIssue["state"]> = { todo: { name: "Todo", type: "unstarted" }, doing: { name: "In Progress", type: "started" }, done: { name: "Done", type: "completed" } };
 
+/** The labels that every team of this Linear has. */
+const LABELS = ["Bug", "Speed"];
+
+/** The team of an issue, whose states and labels have ids of their own. */
+const teamKey = ({ identifier }: LinearIssue) => identifier.split("-")[0]!;
+
 /** One item as the tests compare it. */
 interface SeenItem { id: string; title: string; description: string; body?: string; status: string; priority: number; tags: string[] }
 
-/** Start a Linear with the given issues and a tracker beside it. The next create does not answer (`lose`), creates nothing (`refuse`) or runs `during` before its answer. */
+/** Start a Linear with the given issues and a tracker beside it. The next create does not answer (`lose`), creates nothing (`refuse`) or runs `during` before its answer; linked issues can be `unreadable`. */
 export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
-  const next: { lose?: boolean; refuse?: boolean; team?: string; during?: () => void } = {};
+  const sent: string[] = [];
+  const next: { lose?: boolean; refuse?: boolean; team?: string; unreadable?: object; during?: () => void } = {};
   /** Answer one request from the kept issues. */
-  const answer = (query: string, { id, input }: { id: string; input: Record<string, string> }): object | undefined => {
+  const answer = (query: string, { id, ids, key, input }: { id: string; ids?: string[]; key: string; input: Record<string, string> & { labelIds?: string[] } }): object | undefined => {
+    if (ids && next.unreadable) return next.unreadable;
+    if (ids) return { data: { issues: { nodes: issues.filter((row) => ids.includes(row.id)).map((row) => ({ ...row, team: { key: teamKey(row) }, labels: { nodes: row.labels.nodes.map(({ name }) => ({ id: `${teamKey(row)}-${name.toLowerCase()}`, name })) } })) } } };
     const known = issues.find((row) => row.id === (id ?? input?.id));
-    const fields = { title: input?.title, ...(input?.description === undefined ? {} : { description: input.description }), ...(input?.stateId ? { state: STATES[input.stateId] } : {}) };
+    if (input) sent.push(Object.keys(input).filter((field) => input[field] !== undefined).sort().join(" "));
+    const { stateId, labelIds, teamId: _team, ...values } = input ?? {};
+    /** An id is valid in its own team only. */
+    const named = (value: string) => { assert.equal(value.split("-")[0], known ? teamKey(known) : "ENG"); return value.slice(value.indexOf("-") + 1); };
+    const fields = { ...values, ...(stateId ? { state: STATES[named(stateId)] } : {}), ...(labelIds ? { labels: { nodes: labelIds.map((label) => ({ name: LABELS.find((name) => name.toLowerCase() === named(label))! })) } } : {}) };
     if (query.includes("issueCreate")) {
       if (known) return { errors: [{ message: "Entity Issue with this id already exists" }] };
       next.during?.();
@@ -29,13 +42,13 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
     }
     if (query.includes("issueUpdate")) return { data: { issueUpdate: { success: true, issue: Object.assign(known!, fields) } } };
     if (query.includes("issue(id:")) return { data: { issue: known ? { ...known, team: { id: next.team ?? "team" } } : null } };
-    const states = { nodes: Object.entries(STATES).map(([state, { name }]) => ({ id: state, name })) };
-    return { data: { teams: { nodes: [{ id: "team", states, labels: { nodes: [] }, cycles: { nodes: [] } }] } } };
+    const states = { nodes: Object.entries(STATES).map(([state, { name }]) => ({ id: `${key}-${state}`, name })) };
+    return { data: { teams: { nodes: [{ id: "team", states, labels: { nodes: LABELS.map((name) => ({ id: `${key}-${name.toLowerCase()}`, name })) }, cycles: { nodes: [] } }] } } };
   };
   const server = http.createServer((req, res) => onBody(req, (raw) => {
-    const { query, variables } = JSON.parse(raw) as { query: string; variables: { key: string; id: string; input: Record<string, string> } };
+    const { query, variables } = JSON.parse(raw) as { query: string; variables: { key: string; id: string; ids?: string[]; input: Record<string, string> } };
     if (query.includes("query LinearSchema")) return res.end(defaultSchemaResponse(variables.key));
-    if (query.includes("issues(")) return res.end(issuesPage(issues));
+    if (query.includes("issues(") && !variables.ids) return res.end(issuesPage(issues.filter((row) => teamKey(row) === "ENG")));
     const body = answer(query, variables);
     if (body) return res.end(JSON.stringify(body));
     next.lose = false;
@@ -57,8 +70,8 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
     return JSON.parse(stdout);
   };
   return {
-    root, issues, next, pm,
-    push: (options: Record<string, unknown> = {}) => linked<{ created: number; updated: number; skipped: number; exportConflicts?: Array<{ pmId: string }> }>(() => dispatch.exporter({ push: true, team: "ENG", ...options }, true)),
+    root, issues, sent, next, pm,
+    push: (options: Record<string, unknown> = {}) => linked<{ created: number; updated: number; unchanged: number; skipped: number; exportConflicts?: Array<{ pmId: string }> }>(() => dispatch.exporter({ push: true, team: "ENG", ...options }, true)),
     sync: (options: Record<string, unknown> = {}) => linked<unknown>(() => dispatch.command("linear sync", { team: "ENG", ...options }, true)),
     /** Every item with its own words, oldest first. */
     items: (): SeenItem[] => pm("list-all").items.map(({ id }: { id: string }) => pm("get", id, "--full")).map(({ item, body }: { item: SeenItem; body?: string }) => ({ ...item, body: body ?? item.body }))

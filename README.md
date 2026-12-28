@@ -270,6 +270,14 @@ re-emit them as Linear labels, so the round-trip is lossless and clean.
   is isolated: it is logged, counted as `skipped`, and the batch continues rather
   than aborting the remaining items.
 
+- **An update sends what differs.** The push reads the linked issues first, 50 at a time.
+  An issue that shows the values of its item already gets no request and is counted as
+  `unchanged`. Linear's values are read as the import reads them: an issue "In Review"
+  whose item is `in_progress` keeps its state, and an issue without a priority gets none
+  while its item has the 3 of the import. States, labels and cycles are resolved in the
+  issue's own team, whichever team `--team` names for new issues. Labels stay as they are
+  while none of the item's tags is a label of that team.
+
 ```bash
 # Preview the payload (no network, no writes)
 pm linear export
@@ -282,7 +290,7 @@ pm linear export --push --team ENG
 |------|------|---------|-------------|
 | `--push` | boolean | `false` | Create the issues in Linear (requires key + `--team`) |
 | `--team` | string | — | Target Linear team slug (required with `--push`) |
-| `--map` | string | — | Suppress export fields, e.g. `"estimate=ignore,cycle=ignore"` |
+| `--map` | string | — | Leave fields of linked issues alone, e.g. `"status=ignore,labels=ignore"`. Fields: `title`, `description`, `status`, `priority`, `labels`, `estimate`, `cycle`. A new issue still gets its title and description |
 | `--dry-run` | boolean | `false` | **Offline** — print the would-be `issueCreate`/`issueUpdate` mutations + variables, no network |
 
 > **Cycle resolution.** The `cycle:<name>` tag carries a cycle **name**; Linear's
