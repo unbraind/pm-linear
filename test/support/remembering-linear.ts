@@ -58,7 +58,7 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
   };
   return {
     root, issues, next, pm,
-    push: (options: Record<string, unknown> = {}) => linked<{ created: number; updated: number; skipped: number }>(() => dispatch.exporter({ push: true, team: "ENG", ...options }, true)),
+    push: (options: Record<string, unknown> = {}) => linked<{ created: number; updated: number; skipped: number; exportConflicts?: Array<{ pmId: string }> }>(() => dispatch.exporter({ push: true, team: "ENG", ...options }, true)),
     sync: (options: Record<string, unknown> = {}) => linked<unknown>(() => dispatch.command("linear sync", { team: "ENG", ...options }, true)),
     /** Every item with its own words, oldest first. */
     items: (): SeenItem[] => pm("list-all").items.map(({ id }: { id: string }) => pm("get", id, "--full")).map(({ item, body }: { item: SeenItem; body?: string }) => ({ ...item, body: body ?? item.body }))

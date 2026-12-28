@@ -3723,6 +3723,8 @@ export async function syncLinearIssues(
   // An interrupted push can leave an issue whose item has no link yet. The issue's id tells which item it is.
   const unknown = new Set(issues.filter(({ id }) => !ownMappingValue(existingByLinearId, id)).map(({ id }) => id));
   const waiting = unknown.size > 0 ? existingItems.filter((item) => !isLinked(item) && unknown.has(newIssueId(item))) : [];
+  // It gets the link and keeps its values, which may be newer than the issue. Only an empty body takes Linear's text.
+  const keptByWaiting = new Map(waiting.map((item) => [newIssueId(item), (["title", "status", "priority"] as KeptValue[]).concat(item.body ? "body" : [])]));
   for (const item of waiting) existingByLinearId[newIssueId(item)] = item;
   for (const [id, revision] of await observeEstimateRevisions(pm_root, waiting)) revisions.set(id, revision);
 
@@ -3777,11 +3779,12 @@ export async function syncLinearIssues(
       throw new LinearEstimateRefusal("estimate_scope_mismatch", "Declare a mapping for the fetched issue's exact team and current scale revision; review linear estimates before importing.");
     }
     const previousTags = ownMappingValue(existingByLinearId, issue.id)?.tags;
-    const kept = keptValues(options.fieldMap);
+    const kept = keptByWaiting.get(issue.id) ?? keptValues(options.fieldMap);
     const plan = buildItemPlan(
       issue,
       statusMap,
-      options.fieldMap ?? {},
+      // The empty body of a waiting item takes Linear's text even when the import ignores descriptions.
+      { ...options.fieldMap, ...(keptByWaiting.has(issue.id) ? { description: "body" } : {}) },
       options.projectMap ?? { enabled: false, passthrough: false, map: {} },
       options.estimateMapping, previousTags,
     );
@@ -3980,12 +3983,13 @@ async function createIssue(apiKey: string, { id, teamId, ...values }: Record<str
   }
 }
 
-/** Save the link to a new issue in its item. The item's own words stay behind the marker. The body becomes what Linear shows, as after a sync, because an empty body of a linked item means that Linear's text was cleared. */
+/** Save the link to a new issue in its item. The item's own words stay behind the marker. If Linear got the description because there is no body, it becomes the body as well: an empty body of a linked item means that the text was cleared. */
 async function linkItem(pmRoot: string, id: string, issue: CreatedIssue, sent: string): Promise<void> {
   const runtime = await importRuntimeSdk();
   const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
-  const { item } = await pm.get(id);
-  await pm.update(id, { description: linkedDescription(buildProvenance(issue), item.description), ...(sent ? { body: sent } : {}) });
+  const { item } = await pm.get(id, { depth: "deep" });
+  const seeded = sent && !item.body && sent === item.description;
+  await pm.update(id, { description: linkedDescription(buildProvenance(issue), item.description), ...(seeded ? { body: sent } : {}) });
 }
 
 const ISSUE_UPDATE_MUTATION = `
@@ -4935,9 +4939,11 @@ export default defineExtension({
       const items = await readPmItems(ctx.pm_root);
       const payloads = items.map((it) => itemToLinearPayload(it, fieldMap));
       const ambiguous = ambiguousLinearIds(items);
-      const exportConflicts = payloads.filter((payload) => payload.linearId && ambiguous.has(payload.linearId))
-        .map((payload) => ({ ...linearProvenanceConflict(payload.linearId!), pmId: payload.pmId }));
-      const applicablePayloads = payloads.filter((payload) => !payload.linearId || !ambiguous.has(payload.linearId));
+      const owned = new Set(payloads.map(({ linearId }) => linearId));
+      /** Whether two items claim one issue, or a copy is linked to the issue that this item would create. */
+      const conflicts = ({ linearId, newId }: LinearCreatePayload) => linearId ? ambiguous.has(linearId) : owned.has(newId);
+      const exportConflicts = payloads.filter(conflicts).map((payload) => ({ ...linearProvenanceConflict((payload.linearId ?? payload.newId)!), pmId: payload.pmId }));
+      const applicablePayloads = payloads.filter((payload) => !conflicts(payload));
       const conflictStatus = linearImportStatus({ importResults: exportConflicts });
 
       // --dry-run: build + print the exact would-be Linear GraphQL mutations
@@ -4982,7 +4988,7 @@ export default defineExtension({
       // Default (no --push, no --dry-run): print the read-only payload preview.
       if (!push) {
         const printable = payloads.map((p) => ({
-          action: p.linearId && ambiguous.has(p.linearId) ? "conflict" : p.alreadyInLinear ? "update" : "create",
+          action: conflicts(p) ? "conflict" : p.alreadyInLinear ? "update" : "create",
           title: p.title,
           description: p.description,
           targetState: resolveLinearStateName(p.pmStatus, invertedStatusMap) ?? null,
@@ -5086,8 +5092,6 @@ export default defineExtension({
           if (linkedId) {
             await updateIssue(apiKey, linkedId, input);
           } else {
-            const owner = payloads.find(({ linearId }) => linearId === payload.newId);
-            if (owner) throw new Error(`Its issue is linked to ${owner.pmId} already. Keep one of the two items.`);
             const issue = await createIssue(apiKey, { ...input, id: payload.newId!, teamId: teamCtx.teamId });
             await linkItem(ctx.pm_root, payload.pmId!, issue, payload.description).catch((error: unknown) => {
               throw new Error(`Created ${issue.identifier}, but the item could not be linked to it: ${(error as Error).message} Push again to link it.`);

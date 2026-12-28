@@ -58,22 +58,28 @@ test("the next push links the issue of an interrupted one and sends what changed
 });
 
 test("a sync links it as well, instead of importing a copy", async (t) => {
-  const { sync, push, items, id } = await interruptedPush(t);
-  await sync();
-  assert.deepEqual(items().map((item) => [item.id, item.title]), [[id, "[ENG-1] Once"]]);
+  const { pm, sync, push, items, issues, id } = await interruptedPush(t);
+  pm("update", id, "--title", "Once more");
+  await sync({ map: "description=ignore" });
+  assert.deepEqual(items().map((item) => [item.id, item.title, item.body]), [[id, "Once more", "Why"]], "what changed since stays");
   const { created, updated, skipped } = await push();
-  assert.deepEqual([created, updated, skipped], [0, 1, 0]);
+  assert.deepEqual([created, updated, skipped, issues[0]!.title, issues[0]!.description], [0, 1, 0, "Once more", "Why"]);
+  pm("update", id, "--body", "Because");
+  await sync();
+  assert.deepEqual(items().map((item) => [item.title, item.body]), [["[ENG-1] Once more", "Why"]], "from now on Linear decides");
 });
 
 test("an issue of an interrupted push is not linked twice or across teams", async (t) => {
-  const { pm, push, next, issues } = await interruptedPush(t);
+  const { pm, push, next, issues, id } = await interruptedPush(t);
   const said: string[] = [];
   t.mock.method(console, "error", (line: string) => { said.push(line); });
   next.team = "other";
   assert.equal((await push()).skipped, 1);
   pm("create", "task", "Copy", "--description", `[linear] linear_id=${issues[0]!.id} linear_url=${issues[0]!.url}`);
   assert.deepEqual([(await push()).skipped, issues.length], [1, 1]);
-  assert.match(said.join("\n"), /created ENG-1 for this item in another team\. Push to that team to link it\..*Its issue is linked to \S+ already\. Keep one of the two items\./s);
+  const { exportConflicts } = await push({ push: false, dryRun: true });
+  assert.deepEqual(exportConflicts?.map(({ pmId }) => pmId), [id], "the preview says so too");
+  assert.match(said.join("\n"), /created ENG-1 for this item in another team\. Push to that team to link it\./);
 });
 
 test("a body that was cleared in pm is cleared in Linear, and indentation stays", async (t) => {
