@@ -25,6 +25,9 @@ function graph({ pm }: Linear): Record<string, string[]> {
   return Object.fromEntries(items.map(({ id, parent, dependencies = [] }) => [name(id), [...(parent ? [`parent ${name(parent)}`] : []), ...dependencies.map((row) => `${row.kind} ${name(row.id)}`)].sort()]));
 }
 
+/** The id of the item of an issue. */
+const itemId = ({ items }: Linear, key: string) => items().find(({ title }) => title.startsWith(`[${key}]`))!.id;
+
 /** What a sync tells about relations: written, removed, left out. */
 const told = ({ relations = 0, relations_removed = 0, relations_left_out }: LinearRelationReport) => [relations, relations_removed, relations_left_out?.count ?? 0];
 
@@ -48,7 +51,7 @@ test("a sync brings the hierarchy and the blockers, and a second one changes not
 test("a sync removes what Linear no longer has, and keeps what somebody made in pm", async (t) => {
   const linear = await rememberingLinear(t, [related("ENG-1"), related("ENG-2", "ENG-1", "blocks ENG-1", "blocks ENG-3"), related("ENG-3")]);
   await linear.sync();
-  const { pm, issues, items } = linear, id = (key: string) => items().find(({ title }) => title.startsWith(`[${key}]`))!.id;
+  const { pm, issues, items } = linear, id = (key: string) => itemId(linear, key);
   pm("create", "task", "Only in pm");
   pm("update", id("ENG-2"), "--dep", `id=${items().find(({ title }) => title === "Only in pm")!.id},kind=blocked_by`);
   pm("update", id("ENG-3"), "--dep", `id=${id("ENG-1")},kind=blocked_by`, "--parent", id("ENG-1"));
@@ -63,7 +66,7 @@ test("a sync removes what Linear no longer has, and keeps what somebody made in 
 test("a parent that Linear takes away is taken away, and one from pm is not", async (t) => {
   const linear = await rememberingLinear(t, [related("ENG-1"), related("ENG-2", "ENG-1"), related("ENG-3")]);
   await linear.sync();
-  const { pm, issues, items } = linear, id = (key: string) => items().find(({ title }) => title.startsWith(`[${key}]`))!.id;
+  const { pm, issues } = linear, id = (key: string) => itemId(linear, key);
   pm("update", id("ENG-3"), "--parent", id("ENG-1"));
   issues[1] = related("ENG-2");
   assert.deepEqual([told(await linear.sync() as LinearRelationReport), graph(linear)], [[0, 1, 0], { "ENG-1": [], "ENG-2": [], "ENG-3": ["parent ENG-1"] }]);
