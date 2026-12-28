@@ -57,7 +57,6 @@ test("tags stay with the field that they belong to", () => {
   /** The tags after an import with a field map. */
   const tags = (map: string, previous: string[] = before) => buildItemPlan(remote, {}, parseFieldMap(map), undefined, undefined, previous).tags.sort();
   assert.deepEqual(tags("labels=ignore"), ["customer:Acme", "estimate:5", "mine"]);
-  assert.deepEqual(tags("labels=ignore", ["linear-estimate:manual"]), ["customer:Acme", "estimate:5", "linear-estimate:manual"], "not an estimate of ours");
   const labelled = { ...remote, customer: null, labels: { nodes: [{ name: "customer:VIP" }] } };
   assert.deepEqual(buildItemPlan(labelled, {}, { labels: "ignore" }, undefined, undefined, ["customer:VIP", "customer:Old"]).tags, ["customer:VIP", "estimate:5"], "a label that looks like a customer");
   assert.deepEqual(tags("estimate=ignore,customer=ignore"), ["bug", "customer:Old", "estimate:3"]);

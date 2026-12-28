@@ -142,6 +142,9 @@ with the value below, and an existing item keeps its own value on every sync.
 | `estimate=ignore` | Has no `estimate:<points>` context tag |
 | `customer=ignore` | Has no `customer:<name>` context tag |
 
+Tags that start with `estimate:`, `linear-estimate:` or `customer:` belong to the
+estimate and the customer; every other tag counts as a label.
+
 Without `ignore`, Linear decides: a sync replaces what you changed in pm. Use
 `--map status=ignore,labels=ignore` when you track progress and tags in pm.
 

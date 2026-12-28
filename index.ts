@@ -732,7 +732,7 @@ function keptValues(fieldMap: Record<string, string> = {}): KeptValue[] {
 /** The tags of an existing item that belong to an ignored field. A tag counts as a label unless the import writes such tags for the estimate or the customer. */
 function keptTags(fieldMap: Record<string, string>, tags: readonly string[], labels: readonly string[]): string[] {
   const field = (tag: string) => labels.includes(tag) ? "labels"
-    : tag.startsWith("estimate:") || readLinearEstimate([tag]).contract ? "estimate"
+    : tag.startsWith("estimate:") || tag.startsWith(ESTIMATE_TAG) ? "estimate"
     : tag.startsWith("customer:") ? "customer" : "labels";
   return tags.filter((tag) => fieldIsIgnored(fieldMap, field(tag)));
 }
