@@ -25,7 +25,11 @@ export interface LinearRelations {
   inverseRelations?: { nodes: Array<{ type: string; issue: OtherIssue | null }>; pageInfo: { hasNextPage: boolean } };
 }
 
-/** An item with the relations it has. */
+/** Whether the relations of an issue are all there: a long list is cut, and an issue that the key may not see has no id. */
+export const relationsComplete = ({ inverseRelations }: LinearRelations): boolean =>
+  Boolean(inverseRelations && !inverseRelations.pageInfo.hasNextPage && inverseRelations.nodes.every(({ issue }) => issue));
+
+/** The part of a pm item that holds its relations. */
 export interface RelatedItem {
   id?: string;
   parent?: string;
@@ -86,7 +90,8 @@ export function planRelations(
 ): { changes: RelationChange[]; leftOut: RelationLeftOut[] } {
   const changes: RelationChange[] = [], leftOut: RelationLeftOut[] = [];
   const kinds: Record<string, string | undefined> = { blocks: registry.resolve("blocked_by")?.kind, related: registry.resolve("related")?.kind };
-  for (const { id, identifier: key, parent, inverseRelations } of issues) {
+  for (const issue of issues) {
+    const { id, identifier: key, parent, inverseRelations } = issue;
     const own = itemOf(id);
     if (!own?.id) continue;
     if (parent && !ignores("parent")) {
@@ -99,15 +104,15 @@ export function planRelations(
     }
     if (!inverseRelations || ignores("relations")) continue;
     const present = own.dependencies ?? [], shown = new Set<string>();
-    for (const { type, issue } of inverseRelations.nodes) {
-      if (!issue || type !== "blocks" && type !== "related") continue;
-      const kind = kinds[type], target = itemOf(issue.id)?.id, named = { key, other: issue.identifier, relation: type };
-      shown.add(`${kind} ${issue.id}`);
+    for (const { type, issue: other } of inverseRelations.nodes) {
+      if (!other || type !== "blocks" && type !== "related") continue;
+      const kind = kinds[type], target = itemOf(other.id)?.id, named = { key, other: other.identifier, relation: type };
+      shown.add(`${kind} ${other.id}`);
       if (!kind || !target) leftOut.push({ ...named, reason: kind ? "not in the tracker" : "no pm kind" });
       else if (!present.some((row) => row.id === target && row.kind === kind)) changes.push({ ...named, item: own.id, options: { dep: [linearDependency(target, kind)] } });
     }
-    // Of too many relations only some are shown, and some are hidden from the key, so a missing one can still exist.
-    if (inverseRelations.pageInfo.hasNextPage || inverseRelations.nodes.some(({ issue }) => !issue)) continue;
+    // A relation that is missing in an incomplete list can still exist.
+    if (!relationsComplete(issue)) continue;
     for (const { id: target, kind, source_kind } of present) {
       const other = target && linearIdOf(target);
       if (source_kind !== SOURCE || !other || shown.has(`${kind} ${other}`)) continue;

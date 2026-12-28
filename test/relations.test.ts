@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { BUILTIN_RELATIONSHIP_KINDS, RelationshipKindRegistry } from "@unbrained/pm-cli/sdk";
 import type { LinearIssue, LinearRelationReport } from "../index.ts";
-import { planRelations } from "../relations.ts";
+import { linearBlockers, planRelations } from "../relations.ts";
 import { issue } from "./support/linear-fixtures.ts";
 import { rememberingLinear } from "./support/remembering-linear.ts";
 
@@ -73,6 +73,28 @@ test("a parent that Linear takes away is taken away, and one from pm is not", as
   assert.deepEqual(told(await linear.sync() as LinearRelationReport), [0, 0, 0]);
 });
 
+test("the note about a parent from Linear survives a sync that does not write the parent", async (t) => {
+  const linear = await rememberingLinear(t, [related("ENG-1"), related("ENG-2", "ENG-1")]);
+  await linear.sync();
+  linear.issues[1] = { ...related("ENG-2"), title: "Renamed" };
+  assert.deepEqual(told(await linear.sync({ map: "parent=ignore" }) as LinearRelationReport), [0, 0, 0]);
+  // Linear moves the issue below one that is not here: the old parent stays until the new one arrives.
+  linear.issues[1] = related("ENG-2", "OPS-7");
+  assert.deepEqual([told(await linear.sync() as LinearRelationReport), graph(linear)["ENG-2"]], [[0, 0, 1], ["parent ENG-1"]]);
+  linear.issues[1] = related("ENG-2");
+  assert.deepEqual([told(await linear.sync() as LinearRelationReport), graph(linear)["ENG-2"]], [[0, 1, 0], []]);
+});
+
+test("a start with an incomplete list keeps the blockers that Linear did not show", async (t) => {
+  const todo = { name: "Todo", type: "unstarted" };
+  const linear = await rememberingLinear(t, [{ ...related("ENG-1"), state: todo }, { ...related("ENG-2"), state: todo }, { ...related("ENG-3", undefined, "blocks ENG-1", "blocks ENG-2"), state: todo }]);
+  await linear.sync();
+  const cut = related("ENG-3", undefined, "blocks ENG-2");
+  linear.issues[2] = { ...cut, inverseRelations: { nodes: [...cut.inverseRelations!.nodes, { type: "blocks", issue: null }], pageInfo: { hasNextPage: false } } };
+  assert.deepEqual([told(await linear.sync() as LinearRelationReport), graph(linear)["ENG-3"]], [[0, 0, 0], ["blocked_by ENG-1", "blocked_by ENG-2"]]);
+  assert.equal(linear.items().find(({ title }) => title.startsWith("[ENG-3]"))!.status, "in_progress");
+});
+
 test("a hierarchy that turns around arrives, whatever the order of the issues", async (t) => {
   const linear = await rememberingLinear(t, [related("ENG-1", "ENG-2"), related("ENG-2", "ENG-3"), related("ENG-3")]);
   await linear.sync();
@@ -93,6 +115,19 @@ test("an issue that Linear starts is started in pm, with and without its blocker
   assert.deepEqual([result.updated, told(result)], [2, [0, 1, 0]], "a blocker that stays is no change");
   assert.deepEqual(graph(linear), { "ENG-1": [], "ENG-2": [], "ENG-3": ["blocked_by ENG-1"] });
   assert.deepEqual(linear.items().map(({ status }) => status).sort(), ["in_progress", "in_progress", "open"]);
+});
+
+test("a blocker from pm still refuses a start, and the item keeps all its blockers", async (t) => {
+  const todo = { name: "Todo", type: "unstarted" };
+  const linear = await rememberingLinear(t, [{ ...related("ENG-1"), state: todo }, { ...related("ENG-2", undefined, "blocks ENG-1"), state: todo }]);
+  await linear.sync();
+  linear.pm("create", "task", "Only in pm");
+  linear.pm("update", itemId(linear, "ENG-2"), "--dep", `id=${linear.items().find(({ title }) => title === "Only in pm")!.id},kind=blocked_by`);
+  linear.issues[1] = related("ENG-2", undefined, "blocks ENG-1");
+  t.mock.method(console, "error", () => {});
+  const result = await linear.sync() as LinearRelationReport & { skipped: number };
+  assert.deepEqual([result.skipped, told(result)], [1, [0, 0, 0]]);
+  assert.deepEqual(graph(linear)["ENG-2"], ["blocked_by ENG-1", "blocked_by Only in pm"]);
 });
 
 test("an issue that the key may not see says nothing about the relations", async (t) => {
@@ -128,5 +163,6 @@ test("the planner uses the kinds of the registry and never guesses about an item
   assert.deepEqual(plan(without, () => undefined), { changes: [], leftOut: [{ key: "ENG-1", other: "ENG-2", relation: "blocks", reason: "no pm kind" }] });
   const { changes } = plan(new RelationshipKindRegistry(), (id) => id === "pm-x" ? "x" : undefined);
   assert.deepEqual(changes.map(({ options }) => options), [{ dep: ["id=pm-b,kind=blocked_by,source_kind=linear"] }, { depRemove: ["id=pm-x,kind=blocked_by,source_kind=linear"] }]);
+  assert.deepEqual(linearBlockers(items.a), ["id=pm-x,kind=blocked_by,source_kind=linear"], "a row without an id names no blocker");
   assert.equal(plan(new RelationshipKindRegistry(), () => undefined).changes.length, 1, "nobody knows which issue the old target was");
 });

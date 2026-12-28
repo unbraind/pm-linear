@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import { linearBlockers, linearDependency, planRelations, writeRelations, type LinearRelations, type RelatedItem, type RelationLeftOut } from "./relations.ts";
+import { linearBlockers, linearDependency, planRelations, relationsComplete, writeRelations, type LinearRelations, type RelatedItem, type RelationChange, type RelationLeftOut } from "./relations.ts";
 
 import type * as RuntimeSdk from "@unbrained/pm-cli/sdk/runtime";
 import type * as PublicSdk from "@unbrained/pm-cli/sdk";
@@ -773,17 +773,16 @@ const PROVENANCE_MARKER = "[linear]";
  * `pm create`, so the Linear id and url are stored behind a machine-parseable
  * marker that `parseProvenance` reads back to keep re-import idempotent.
  *
- * @param issue - The Linear issue to record (id, identifier, and optional url and parent, which a later sync may then remove again).
+ * @param issue - The Linear issue to record (id, identifier, and optional url).
  * @returns The provenance marker string to store in the item description.
  */
 export function buildProvenance(issue: {
   id: string;
   identifier: string;
   url?: string | null;
-  parent?: { id: string } | null;
 }): string {
   const url = issue.url ?? `https://linear.app/issue/${issue.identifier}`;
-  return `${PROVENANCE_MARKER} linear_id=${issue.id} linear_url=${url}${issue.parent ? ` linear_parent=${issue.parent.id}` : ""}`;
+  return `${PROVENANCE_MARKER} linear_id=${issue.id} linear_url=${url}`;
 }
 
 /**
@@ -816,9 +815,14 @@ function descriptionText(description: string | undefined): string {
   return text.trim() ? text : "";
 }
 
-/** Put a link marker in front of the words that a description has already. */
-function linkedDescription(marker: string, description: string | undefined): string {
-  const text = descriptionText(description);
+/** A description whose link marker names the parent that Linear gave the item, or no parent. */
+function withLinearParent(description: string, parent: string | undefined): string {
+  return description.replace(/(\[linear\] linear_id=\S+(?: linear_url=\S*)?)(?: linear_parent=\S*)?/, (_, link: string) => parent ? `${link} linear_parent=${parent}` : link);
+}
+
+/** Put a link marker in front of the words that a description has already. A parent that the old marker names stays, because only the write of the parent itself may change it. */
+function linkedDescription(link: string, description: string | undefined): string {
+  const text = descriptionText(description), marker = withLinearParent(link, parseProvenance(description)?.linear_parent);
   return text ? `${marker}\n\n${text}` : marker;
 }
 
@@ -3276,28 +3280,42 @@ interface RelationStep {
 function relationStep(issues: readonly LinearIssue[], linked: Record<string, PmItem>, fieldMap: Record<string, string> = {}): RelationStep {
   const before = new Map(Object.entries(linked).map(([linearId, item]): [string, RelatedItem] => [linearId, { ...item, linearParent: parseProvenance(item.description)?.linear_parent }]));
   const linearIds = new Map([...before].map(([linearId, { id }]) => [id, linearId]));
-  const known = new Set(issues.flatMap(({ id, inverseRelations }) => inverseRelations ? [id] : []));
+  const byId = new Map(issues.map((issue) => [issue.id, issue]));
   const released = new Map<string, string[]>();
   return {
     release(linearId) {
-      const own = before.get(linearId), rows = own && known.has(linearId) && !fieldIsIgnored(fieldMap, "relations") ? linearBlockers(own) : [];
+      const own = before.get(linearId), rows = own && byId.get(linearId)?.inverseRelations && !fieldIsIgnored(fieldMap, "relations") ? linearBlockers(own) : [];
       if (rows.length) released.set(linearId, rows);
       return rows;
     },
     async finish(pmRoot, results) {
       const settled = new Map(results.flatMap(({ id, linearId, action }) => id && linearId && ["created", "updated", "unchanged"].includes(action) ? [[linearId, id]] : []));
-      if (!settled.size) return {};
-      const letGo = new Set([...released].flatMap(([linearId, rows]) => settled.has(linearId) ? rows.map((row) => `${settled.get(linearId)} ${row}`) : []));
-      /** The item of an issue as it is now: what the import has let go of is no longer there. */
+      // What the import has let go of is gone until it is written again. An incomplete list does not show all of it, so then all of it returns.
+      const letGo = new Set<string>(), gone = new Set<string>(), returning: RelationChange[] = [];
+      for (const [linearId, rows] of released) {
+        const issue = byId.get(linearId)!, item = settled.get(linearId);
+        if (item) for (const row of rows) {
+          letGo.add(`${item} ${row}`);
+          if (relationsComplete(issue)) gone.add(`${item} ${row}`);
+          else returning.push({ key: issue.identifier, other: "a blocker that is there already", relation: "blocks", item, options: { dep: [row] } });
+        }
+      }
+      /** The item of an issue as it is now. */
       const itemOf = (linearId: string): RelatedItem | undefined => {
         const item = before.get(linearId) ?? (settled.has(linearId) ? { id: settled.get(linearId) } : undefined);
-        return item && { ...item, dependencies: item.dependencies?.filter((row) => !letGo.has(`${item.id} ${linearDependency(row.id ?? "", row.kind)}`)) };
+        return item && { ...item, dependencies: item.dependencies?.filter((row) => !gone.has(`${item.id} ${linearDependency(row.id!, row.kind)}`)) };
       };
       const runtime = await importRuntimeSdk();
       const registry = assertSdkFunction((await loadImportSdk()).resolveWorkspaceRelationshipKindRegistry, "resolveWorkspaceRelationshipKindRegistry")();
       const { changes, leftOut } = planRelations(issues.filter(({ id }) => settled.has(id)), itemOf, (id) => linearIds.get(id), registry, (field) => fieldIsIgnored(fieldMap, field));
+      const issueOf = new Map([...settled].map(([linearId, item]) => [item, byId.get(linearId)!]));
       const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
-      const { written, refused } = await writeRelations(changes, (item, options) => pm.update(item, options));
+      const { written, refused } = await writeRelations([...changes, ...returning], (item, options) => {
+        const issue = issueOf.get(item)!;
+        // The parent and the note that it is from Linear are one write, so that neither is there without the other.
+        const description = options.parent || options.unset ? { description: withLinearParent(linkedDescription(buildProvenance(issue), linked[issue.id]?.description), options.parent && issue.parent!.id) } : {};
+        return pm.update(item, { ...options, ...description });
+      });
       for (const [{ key, other, relation }, reason] of refused) {
         console.error(`Left out the relation "${relation}" of ${key} to ${other}: ${reason}`);
         leftOut.push({ key, other, relation, reason: "refused by pm" });
@@ -3415,7 +3433,7 @@ export function buildItemPlan(
     status,
     priority,
     tags,
-    description: buildProvenance(fieldIsIgnored(fieldMap, "parent") ? { ...issue, parent: null } : issue),
+    description: buildProvenance(issue),
   };
   if (issue.dueDate) plan.deadline = issue.dueDate;
   // Linear assignee -> pm --assignee (email preferred, else display name).
