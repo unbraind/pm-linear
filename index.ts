@@ -729,9 +729,11 @@ function keptValues(fieldMap: Record<string, string> = {}): KeptValue[] {
   return Object.entries(KEPT_BY_IGNORE).flatMap(([field, value]) => fieldIsIgnored(fieldMap, field) ? value : []);
 }
 
-/** The tags of an existing item that belong to an ignored field. Every tag that is no estimate or customer counts as a label. */
-function keptTags(fieldMap: Record<string, string>, tags: readonly string[]): string[] {
-  const field = (tag: string) => tag.startsWith("estimate:") || tag.startsWith(ESTIMATE_TAG) ? "estimate" : tag.startsWith("customer:") ? "customer" : "labels";
+/** The tags of an existing item that belong to an ignored field. A tag counts as a label unless the import writes such tags for the estimate or the customer. */
+function keptTags(fieldMap: Record<string, string>, tags: readonly string[], labels: readonly string[]): string[] {
+  const field = (tag: string) => labels.includes(tag) ? "labels"
+    : tag.startsWith("estimate:") || readLinearEstimate([tag]).contract ? "estimate"
+    : tag.startsWith("customer:") ? "customer" : "labels";
   return tags.filter((tag) => fieldIsIgnored(fieldMap, field(tag)));
 }
 
@@ -3248,8 +3250,9 @@ export function buildItemPlan(
   const priority = fieldIsIgnored(fieldMap, "priority")
     ? 3
     : mapPriority(issue.priority);
-  const tags = keptTags(fieldMap, previousTags);
-  if (!fieldIsIgnored(fieldMap, "labels")) tags.push(...issue.labels.nodes.map((l) => encodeEstimateLabel(l.name, issue.id)));
+  const labels = issue.labels.nodes.map((l) => encodeEstimateLabel(l.name, issue.id));
+  const tags = keptTags(fieldMap, previousTags, labels);
+  if (!fieldIsIgnored(fieldMap, "labels")) tags.push(...labels);
   // --project-map (additive): tag the item with its Linear project name (or a
   // mapped value). De-duplicated against existing label-derived tags.
   const projectTag = resolveProjectTag(issue.project?.name, projectMap);
