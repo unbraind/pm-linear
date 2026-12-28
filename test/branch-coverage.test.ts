@@ -95,7 +95,7 @@ test("option readers cover non-string teams, numeric limits, and project-map spe
       pmRoot: root,
       global: { json: true },
     });
-    assert.equal((invalid.result as { request: { variables: { first: number } } }).request.variables.first, 30);
+    assert.equal((invalid.result as { request: { variables: { first: number } } }).request.variables.first, 20);
 
     const nullLimit = await h.runCommand({
       command: "linear sync",
@@ -103,7 +103,7 @@ test("option readers cover non-string teams, numeric limits, and project-map spe
       pmRoot: root,
       global: { json: true },
     });
-    assert.equal((nullLimit.result as { request: { variables: { first: number } } }).request.variables.first, 30);
+    assert.equal((nullLimit.result as { request: { variables: { first: number } } }).request.variables.first, 20);
 
     const falseMap = await h.runCommand({
       command: "linear sync",

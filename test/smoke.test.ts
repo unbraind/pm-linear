@@ -342,7 +342,7 @@ test("buildImportRequestPlan builds the literal request with only used vars", ()
   assert.equal(plan.endpoint, "https://api.linear.app/graphql");
   assert.equal(plan.method, "POST");
   assert.equal(plan.variables.team, "ENG", "team is upper-cased");
-  assert.equal(plan.variables.first, 30);
+  assert.equal(plan.variables.first, 20);
   assert.equal(plan.variables.after, null);
   assert.ok(!("project" in plan.variables), "no project var when unused");
 
@@ -353,7 +353,7 @@ test("buildImportRequestPlan builds the literal request with only used vars", ()
     updatedSince: "2026-01-01",
   });
   // a request asks for no more issues than Linear accepts
-  assert.equal(full.variables.first, 30);
+  assert.equal(full.variables.first, 20);
   assert.equal(full.variables.project, "Q3");
   assert.equal(full.variables.assignee, "a@b.com");
   assert.equal(full.variables.label, "bug");

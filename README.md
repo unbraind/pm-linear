@@ -141,12 +141,40 @@ with the value below, and an existing item keeps its own value on every sync.
 | `assignee=ignore` | Has no assignee; an existing assignee is cleared too |
 | `estimate=ignore` | Has no `estimate:<points>` context tag |
 | `customer=ignore` | Has no `customer:<name>` context tag |
+| `parent=ignore` | Has no parent from Linear; an existing parent stays |
+| `relations=ignore` | Has no blockers and related issues from Linear; existing ones stay |
 
 Tags that start with `estimate:`, `linear-estimate:` or `customer:` belong to the
 estimate and the customer; every other tag counts as a label.
 
 Without `ignore`, Linear decides: a sync replaces what you changed in pm. Use
 `--map status=ignore,labels=ignore` when you track progress and tags in pm.
+
+#### Parents, blockers and related issues
+
+A sync also keeps what an issue belongs to and what it waits for:
+
+| Linear | pm |
+|---|---|
+| Parent issue | `parent` of the item |
+| "blocked by" | dependency `blocked_by` on the blocked item |
+| "related to" | dependency `related` on one of the two items |
+
+Each dependency names Linear as its source (`source_kind=linear`), and the link marker of
+an item names the parent that Linear gave it. A sync removes only those, once Linear no
+longer has them; relations that you made in pm stay. A parent that Linear names replaces
+the one in pm.
+
+pm does not start an item whose blocker is open, but Linear does. A blocker from Linear
+therefore does not stop a sync that starts the item; it is there again afterwards.
+
+The other issue needs an item in this tracker. When a relation crosses two teams, sync
+the second team and then the first one again: a relation is written with the issue that
+it points to. The receipt counts `relations` and `relations_removed`, and names up to
+20 of the `relations_left_out` with the reason: not in the tracker, or refused by pm,
+for example for a circle. Up to 40 relations of an issue are read; beyond that a sync
+adds relations and removes none. Duplicates are not read, and a push sends no
+relations.
 
 #### `--project-map` project tagging
 
@@ -270,7 +298,7 @@ re-emit them as Linear labels, so the round-trip is lossless and clean.
   is isolated: it is logged, counted as `skipped`, and the batch continues rather
   than aborting the remaining items.
 
-- **An update sends what differs.** The push reads the linked issues first, 30 at a time.
+- **An update sends what differs.** The push reads the linked issues first, 20 at a time.
   An issue that shows the values of its item already gets no request and is counted as
   `unchanged`. Linear's values are read as the import reads them: an issue "In Review"
   whose item is `in_progress` keeps its state, and an issue without a priority gets none

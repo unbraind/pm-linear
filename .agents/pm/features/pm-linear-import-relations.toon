@@ -1,0 +1,29 @@
+id: pm-linear-import-relations
+title: "Import parents, blockers and related issues from Linear"
+description: "A Linear team arrived in pm as a flat list. A sync now brings what an issue belongs to and what it waits for, and keeps that current."
+type: Feature
+status: closed
+priority: 1
+tags[2]: relations,sync
+created_at: "2026-12-28T09:22:18.590Z"
+updated_at: "2026-12-28T10:07:57.194Z"
+closed_at: "2026-12-28T09:22:30.232Z"
+completed_at: "2026-12-28T09:22:30.232Z"
+author: claude-orchestrator
+estimated_minutes: 150
+acceptance_criteria: "Parents, blockers and related issues arrive; a second sync changes nothing; relations made in pm stay; a relation that pm refuses costs only itself; a push sends nothing for them; every query stays below the limit of Linear"
+resolution: "After the items, the sync compares parents and inverse relations with the items and writes one update for each that differs"
+expected_result: The hierarchy and the blockers of a team are in pm and stay current
+actual_result: Five new tests against a real tracker and 246 neighbouring ones pass
+comments[1]{created_at,author,text}:
+  "2026-12-28T10:07:57.194Z",claude-orchestrator,"Review of pull request 322: a start is no longer refused because of a blocker from Linear, a hierarchy may turn around, a parent that Linear removed is removed, hidden and archived relations delete nothing, the dry run runs the real writes in the copy of the tracker."
+files[3]{path,scope,note}:
+  index.ts,project,syncRelations and the query
+  relations.ts,project,the planner
+  test/relations.test.ts,project,five tests
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/relations.test.ts,project,claude-orchestrator,"2026-12-28T09:22:28.432Z",local_mutation,feat/import-relations
+docs[1]{path,scope,note}:
+  README.md,project,"Parents, blockers and related issues"
+close_reason: A sync brings and keeps the relations of Linear
+body: "Same idea as pm-jira#321. A Linear sync also updates items, so each relation names Linear as its source and only those are removed again."
