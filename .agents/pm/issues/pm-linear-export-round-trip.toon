@@ -1,0 +1,28 @@
+id: pm-linear-export-round-trip
+title: A push links new issues and leaves the identifier out of titles
+description: "Every pm linear export --push created all items that exist only in pm again, because the new issue was never linked to its item; a sync after it imported the copies as further items. The push also sent the title with the identifier of the import, so a push and a sync turned Title into [ENG-1] [ENG-1] Title. An item with text in its description and no body lost that text in Linear with the second push."
+type: Issue
+status: closed
+priority: 0
+tags[2]: data-loss,export
+created_at: "2026-12-28T03:11:53.095Z"
+updated_at: "2026-12-28T03:12:03.103Z"
+closed_at: "2026-12-28T03:12:01.345Z"
+completed_at: "2026-12-28T03:12:01.345Z"
+author: claude-orchestrator
+estimated_minutes: 180
+acceptance_criteria: "A second push creates nothing; an interrupted push creates no second issue; the item keeps its own description and body; titles in Linear carry no identifier, also after older pushes; a failure to link is reported"
+repro_steps: "Create an item in pm, run pm linear export --push --team ENG twice, then pm linear sync --team ENG"
+resolution: "The push gives a new issue an id derived from the item, links the item to it, finds an issue that an earlier push created, and removes the identifier from titles; sync and push keep the words beside the link marker"
+expected_result: "Push, push, sync, push changes nothing that nobody changed"
+actual_result: "Six new tests and the network, command, export and sync suites pass"
+files[3]{path,scope,note}:
+  index.ts,project,"newIssueId, createIssue, linkItem, titleWithoutIdentifier"
+  test/export-round-trip.test.ts,project,six tests
+  test/support/remembering-linear.ts,project,a Linear that keeps its issues
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/export-round-trip.test.ts,project,claude-orchestrator,"2026-12-28T03:11:59.675Z",local_mutation,fix/export-round-trip
+docs[1]{path,scope,note}:
+  README.md,project,Export and link
+close_reason: Pushes and syncs can follow each other
+body: "Proven against a simulated Linear that keeps its issues: push, push, sync, push."
