@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
   PmClient,
@@ -217,6 +217,7 @@ test("missing resolvable SDK produces a recovery hint on a standalone installed 
   // Copy just the emitted module, as an older standalone extension host would.
   const target = join(root, "standalone.mjs");
   await writeFile(target, await readFile(new URL("../dist/index.js", import.meta.url)));
+  await writeFile(join(dirname(target), "relations.js"), await readFile(new URL("../dist/relations.js", import.meta.url)));
   const run = spawnSync(process.execPath, ["--input-type=module", "-e", `
     const { certifyPmItems } = await import(process.argv[1]);
     try { await certifyPmItems({}); process.exitCode = 2; }

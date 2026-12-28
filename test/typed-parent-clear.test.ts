@@ -38,7 +38,7 @@ for (const hostVersion of hostVersions) {
     assert.equal(host.version, hostVersion, "the consumer must resolve the requested SDK version");
     await mkdir(join(root, "dist"));
     await mkdir(join(root, "test"));
-    await copyFile(new URL("../dist/index.js", import.meta.url), join(root, "dist/index.js"));
+    for (const file of ["index.js", "relations.js"]) await copyFile(new URL(`../dist/${file}`, import.meta.url), join(root, "dist", file));
     await copyFile(new URL("./typed-parent-clear-cases.ts", import.meta.url), join(root, "test/typed-parent-clear-cases.ts"));
     const result = spawnSync(process.execPath,
       ["--test", "--test-reporter=tap", "--test-concurrency=1", "test/typed-parent-clear-cases.ts"],

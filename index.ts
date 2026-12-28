@@ -11,7 +11,7 @@ import crypto from "node:crypto";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import { planRelations, relationOptions, type LinearRelations, type RelatedItem, type RelationLeftOut } from "./relations.ts";
+import { linearBlockers, linearDependency, planRelations, writeRelations, type LinearRelations, type RelatedItem, type RelationLeftOut } from "./relations.ts";
 
 import type * as RuntimeSdk from "@unbrained/pm-cli/sdk/runtime";
 import type * as PublicSdk from "@unbrained/pm-cli/sdk";
@@ -291,7 +291,7 @@ const LINEAR_IMPORT_FIELDS = `
   labels(first: ${LINEAR_ISSUE_LABEL_CAP}) { nodes { name } pageInfo { hasNextPage } }
   assignee { name email } dueDate cycle { name } project { name } customer { name } url
   parent { id identifier }
-  inverseRelations(first: ${LINEAR_ISSUE_RELATION_CAP}) { nodes { type issue { id identifier } } pageInfo { hasNextPage } }
+  inverseRelations(first: ${LINEAR_ISSUE_RELATION_CAP}, includeArchived: true) { nodes { type issue { id identifier } } pageInfo { hasNextPage } }
 `;
 
 // ---------------------------------------------------------------------------
@@ -773,16 +773,17 @@ const PROVENANCE_MARKER = "[linear]";
  * `pm create`, so the Linear id and url are stored behind a machine-parseable
  * marker that `parseProvenance` reads back to keep re-import idempotent.
  *
- * @param issue - The Linear issue to record (id, identifier, and optional url).
+ * @param issue - The Linear issue to record (id, identifier, and optional url and parent, which a later sync may then remove again).
  * @returns The provenance marker string to store in the item description.
  */
 export function buildProvenance(issue: {
   id: string;
   identifier: string;
   url?: string | null;
+  parent?: { id: string } | null;
 }): string {
   const url = issue.url ?? `https://linear.app/issue/${issue.identifier}`;
-  return `${PROVENANCE_MARKER} linear_id=${issue.id} linear_url=${url}`;
+  return `${PROVENANCE_MARKER} linear_id=${issue.id} linear_url=${url}${issue.parent ? ` linear_parent=${issue.parent.id}` : ""}`;
 }
 
 /**
@@ -796,20 +797,22 @@ export function buildProvenance(issue: {
  */
 export function parseProvenance(
   description: string | undefined
-): { linear_id: string; linear_url: string } | undefined {
+): { linear_id: string; linear_url: string; linear_parent?: string } | undefined {
   if (!description || !description.includes(PROVENANCE_MARKER)) return undefined;
   const idMatch = description.match(/linear_id=(\S+)/);
   const urlMatch = description.match(/linear_url=(\S+)/);
+  const parentMatch = description.match(/ linear_parent=(\S+)/);
   if (!idMatch) return undefined;
   return {
     linear_id: idMatch[1],
     linear_url: urlMatch ? urlMatch[1] : "",
+    ...(parentMatch ? { linear_parent: parentMatch[1] } : {}),
   };
 }
 
 /** The words of a description besides the link marker. */
 function descriptionText(description: string | undefined): string {
-  const text = (description ?? "").replace(/\[linear\] linear_id=\S+(?: linear_url=\S*)?(?:[ \t]*\r?\n){0,2}/, "");
+  const text = (description ?? "").replace(/\[linear\] linear_id=\S+(?: linear_url=\S*)?(?: linear_parent=\S*)?(?:[ \t]*\r?\n){0,2}/, "");
   return text.trim() ? text : "";
 }
 
@@ -2548,7 +2551,7 @@ const linearIssueShape: Extract<ClosureShape, { kind: "object" }> = { kind: "obj
   project: ownershipNullableName, customer: ownershipNullableName, url: { kind: "nullable", inner: ownershipText }, updatedAt: closureText,
   parent: { kind: "nullable", inner: otherIssueShape },
   inverseRelations: { kind: "object", fields: {
-    nodes: { kind: "array", max: LINEAR_ISSUE_RELATION_CAP, row: { kind: "object", fields: { type: closureText, issue: otherIssueShape } } },
+    nodes: { kind: "array", max: LINEAR_ISSUE_RELATION_CAP, row: { kind: "object", fields: { type: closureText, issue: { kind: "nullable", inner: otherIssueShape } } } },
     pageInfo: { kind: "object", fields: { hasNextPage: closureBoolean } },
   } },
 }, optional: ["team", "estimate", "cycle", "assignee", "project", "customer", "url", "updatedAt", "parent", "inverseRelations"] };
@@ -2936,13 +2939,13 @@ async function observeEstimateRevisions(pmRoot: string, items: PmItem[], boundar
 
 /** Apply each item once, retaining completed writes when another target fails. */
 async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries: PreparedLinearImport[], skipped: number,
-  revisions: ReadonlyMap<string, string>, boundary?: SyncRunDependencies["onEstimateBoundary"], projectionForce = false, explicitAuthor?: string): Promise<LinearImportReceipt> {
+  revisions: ReadonlyMap<string, string>, boundary?: SyncRunDependencies["onEstimateBoundary"], projectionForce = false, explicitAuthor?: string, relations?: RelationStep): Promise<LinearImportReceipt> {
   if (!entries.length) return { synced: 0, created: 0, updated: 0, skipped, team: options.team,
     importMode: "forward-only", importResults: [], atomic: false, ...(options.dryRun ? { dryRun: true, prepared: [] } : {}) };
   const runtime = await importRuntimeSdk();
   if (options.dryRun) {
     const root = await realpath(runtime.resolvePmRoot(process.cwd(), pmRoot));
-    const staged = await readImportMirror(root, [], (copy) => importEstimateBatch(copy, { ...options, dryRun: false }, entries, skipped, revisions, undefined, projectionForce, explicitAuthor));
+    const staged = await readImportMirror(root, [], (copy) => importEstimateBatch(copy, { ...options, dryRun: false }, entries, skipped, revisions, undefined, projectionForce, explicitAuthor, relations));
     console.error(`[dry-run] Forward-only plan: ${staged.estimateResult!.created} creates, ${staged.estimateResult!.updated} updates, ${staged.estimateResult!.skipped} skipped.`);
     return { ...staged.estimateResult!, dryRun: true, prepared: entries };
   }
@@ -3037,6 +3040,8 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
       if (observed && Object.keys(values).length === 0) { results.push({ id, linearId: entry.linearId, action: "unchanged" }); continue; }
       // Create explicitly clears ambient scope; updates omit unchanged relationships and fields.
       if (observed && projectionForce) values.force = true;
+      const blockers = observed && values.status && !runtime.isTerminalStatus(status, registry) ? relations?.release(entry.linearId) : undefined;
+      if (blockers?.length) values.depRemove = blockers;
       if (!observed) { values.unset = ["parent", "goal", "objective", "sprint", "release"]; }
       // The native close route can save fields before closing. Validate that exact
       // one-item mutation with the SDK before touching the live target.
@@ -3095,7 +3100,7 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
   const estimateSkips = rejected.slice(0, 20).map((row) => ({ id: row.id!, reason: row.reason ?? "superseded" as const }));
   return { synced: created + updated, created, updated, skipped: skipped + rejected.length, team: options.team,
     importMode: "forward-only", importResults: results, unconfirmed: results.filter((row) => row.action === "unconfirmed").length, estimateSkips, omittedEstimateSkips: rejected.length - estimateSkips.length,
-    atomic: false };
+    ...await relations?.finish(pmRoot, results), atomic: false };
 }
 
 /** Exact per-item forward result; successful earlier writes are never rolled back. */
@@ -3251,48 +3256,60 @@ function isLinked({ id, description }: PmItem): boolean {
   return Boolean(id && parseProvenance(description)?.linear_id);
 }
 
+/** The part of an import that keeps the relations of its items. */
+interface RelationStep {
+  /** Blockers from Linear that an item lets go of when its status changes, because pm refuses to start a blocked item; `finish` writes those again that Linear still has. */
+  release(linearId: string): string[];
+  /** Write the relations of the items that the import wrote or found unchanged. */
+  finish(pmRoot: string, results: readonly LinearImportOutcome[]): Promise<LinearRelationReport>;
+}
+
 /**
  * Give the items of an import the parents, blockers and related issues that
- * Linear has, and take away those from Linear that it no longer has. An item
- * gets one update. When pm refuses it, for example for a circle, each relation
- * is tried on its own, so that only the refused one is left out.
+ * Linear has, and take away those from Linear that it no longer has.
+ *
+ * @param issues - The issues of the import.
+ * @param linked - The items before the import, by the ids of their issues.
+ * @param fieldMap - The parsed `--map`, which can turn parents and relations off.
+ * @returns The two steps, which know from each other what was let go.
  */
-async function syncRelations(pmRoot: string, issues: readonly LinearIssue[], results: readonly LinearImportOutcome[], { fieldMap = {}, dryRun }: SyncOptions): Promise<LinearRelationReport> {
-  const settled = new Map(results.flatMap(({ id, linearId, action }) => id && linearId && ["created", "updated", "unchanged"].includes(action) ? [[linearId, id]] : []));
-  const items: Array<PmItem & RelatedItem> = await readPmItems(pmRoot);
-  const linked = indexItemsByLinearId(items);
-  const linearIds = new Map(Object.entries(linked).map(([linearId, { id }]) => [id, linearId]));
-  const runtime = await importRuntimeSdk();
-  const { changes, leftOut } = planRelations(
-    issues.filter(({ id }) => settled.has(id)),
-    // An item that a dry run would create is not in the tracker yet.
-    (linearId) => ownMappingValue(linked, linearId) ?? (settled.has(linearId) ? { id: settled.get(linearId) } : undefined),
-    (id) => linearIds.get(id),
-    (await loadImportSdk()).resolveWorkspaceRelationshipKindRegistry!(),
-    (field) => fieldIsIgnored(fieldMap, field),
-  );
-  let written = changes;
-  if (!dryRun) {
-    const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
-    written = [];
-    for (const item of new Set(changes.map((change) => change.item))) {
-      const own = changes.filter((change) => change.item === item);
-      try { await pm.update(item, relationOptions(own)); written.push(...own); continue; }
-      catch { /* One of them is refused; the loop below finds out which. */ }
-      for (const change of own) {
-        try { await pm.update(item, relationOptions([change])); written.push(change); }
-        catch (error) {
-          const { key, other, relation } = change;
-          console.error(`Left out the relation "${relation}" of ${key} to ${other}: ${(error as Error).message}`);
-          leftOut.push({ key, other, relation, reason: "refused by pm" });
-        }
-      }
-    }
-  }
-  const removed = written.filter(({ options }) => "depRemove" in options).length, added = written.length - removed;
+function relationStep(issues: readonly LinearIssue[], linked: Record<string, PmItem>, fieldMap: Record<string, string> = {}): RelationStep {
+  const before = new Map(Object.entries(linked).map(([linearId, item]): [string, RelatedItem] => [linearId, { ...item, linearParent: parseProvenance(item.description)?.linear_parent }]));
+  const linearIds = new Map([...before].map(([linearId, { id }]) => [id, linearId]));
+  const known = new Set(issues.flatMap(({ id, inverseRelations }) => inverseRelations ? [id] : []));
+  const released = new Map<string, string[]>();
   return {
-    ...(added ? { relations: added } : {}), ...(removed ? { relations_removed: removed } : {}),
-    ...(leftOut.length ? { relations_left_out: { count: leftOut.length, relations: leftOut.slice(0, LEFT_OUT_LIMIT) } } : {}),
+    release(linearId) {
+      const own = before.get(linearId), rows = own && known.has(linearId) && !fieldIsIgnored(fieldMap, "relations") ? linearBlockers(own) : [];
+      if (rows.length) released.set(linearId, rows);
+      return rows;
+    },
+    async finish(pmRoot, results) {
+      const settled = new Map(results.flatMap(({ id, linearId, action }) => id && linearId && ["created", "updated", "unchanged"].includes(action) ? [[linearId, id]] : []));
+      if (!settled.size) return {};
+      const letGo = new Set([...released].flatMap(([linearId, rows]) => settled.has(linearId) ? rows.map((row) => `${settled.get(linearId)} ${row}`) : []));
+      /** The item of an issue as it is now: what the import has let go of is no longer there. */
+      const itemOf = (linearId: string): RelatedItem | undefined => {
+        const item = before.get(linearId) ?? (settled.has(linearId) ? { id: settled.get(linearId) } : undefined);
+        return item && { ...item, dependencies: item.dependencies?.filter((row) => !letGo.has(`${item.id} ${linearDependency(row.id ?? "", row.kind)}`)) };
+      };
+      const runtime = await importRuntimeSdk();
+      const registry = assertSdkFunction((await loadImportSdk()).resolveWorkspaceRelationshipKindRegistry, "resolveWorkspaceRelationshipKindRegistry")();
+      const { changes, leftOut } = planRelations(issues.filter(({ id }) => settled.has(id)), itemOf, (id) => linearIds.get(id), registry, (field) => fieldIsIgnored(fieldMap, field));
+      const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
+      const { written, refused } = await writeRelations(changes, (item, options) => pm.update(item, options));
+      for (const [{ key, other, relation }, reason] of refused) {
+        console.error(`Left out the relation "${relation}" of ${key} to ${other}: ${reason}`);
+        leftOut.push({ key, other, relation, reason: "refused by pm" });
+      }
+      // A blocker that was let go and written again is no change.
+      const added = written.filter(({ item, options }) => "parent" in options || "dep" in options && !letGo.delete(`${item} ${options.dep[0]}`)).length;
+      const removed = written.filter(({ options }) => "unset" in options || "depRemove" in options).length + letGo.size;
+      return {
+        ...(added ? { relations: added } : {}), ...(removed ? { relations_removed: removed } : {}),
+        ...(leftOut.length ? { relations_left_out: { count: leftOut.length, relations: leftOut.slice(0, LEFT_OUT_LIMIT) } } : {}),
+      };
+    },
   };
 }
 
@@ -3398,7 +3415,7 @@ export function buildItemPlan(
     status,
     priority,
     tags,
-    description: buildProvenance(issue),
+    description: buildProvenance(fieldIsIgnored(fieldMap, "parent") ? { ...issue, parent: null } : issue),
   };
   if (issue.dueDate) plan.deadline = issue.dueDate;
   // Linear assignee -> pm --assignee (email preferred, else display name).
@@ -3882,10 +3899,10 @@ export async function syncLinearIssues(
   const scaleAwareIds = new Set(issues.filter((issue) => issue.team).map((issue) => issue.id));
   if (prepared.some((entry) => scaleAwareIds.has(entry.linearId)) && prepared.some((entry) => !scaleAwareIds.has(entry.linearId)))
     throw new LinearEstimateRefusal("estimate_input_invalid", "Import a complete selected batch with team scale metadata on every issue; do not mix legacy and scale-aware writes.");
-  const applied = await importEstimateBatch(pm_root, options, prepared, skipped, revisions, dependencies.onEstimateBoundary, dependencies.projectionForce);
-  // The isolated copy of the ownership preview compares fields only.
-  const relations = dependencies.projectionForce ? {} : await syncRelations(pm_root, issues, applied.importResults!, options);
-  const result = { ...applied, ...relations, issues, importResults: [...filteredResults, ...applied.importResults!], ...(schema ? { schema } : {}) };
+  const applied = await importEstimateBatch(pm_root, options, prepared, skipped, revisions, dependencies.onEstimateBoundary, dependencies.projectionForce, undefined,
+    // The isolated copy of the ownership preview compares fields only.
+    dependencies.projectionForce ? undefined : relationStep(issues, existingByLinearId, options.fieldMap));
+  const result = { ...applied, issues, importResults: [...filteredResults, ...applied.importResults!], ...(schema ? { schema } : {}) };
   return { ...result, ...linearImportStatus(result) };
 }
 

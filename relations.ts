@@ -3,8 +3,9 @@
  *
  * A relation is stored on the item of the issue that it points to in Linear, so
  * two syncs of different issues never store it twice. Each one names Linear as
- * its source. A sync removes only those, and only when Linear no longer has
- * them: a relation that somebody made in pm stays.
+ * its source, and the link marker of an item names the parent that Linear gave
+ * it. A sync removes only those, and only when Linear no longer has them: a
+ * relation that somebody made in pm stays.
  */
 import type { RelationshipKindRegistry } from "@unbrained/pm-cli/sdk";
 
@@ -20,14 +21,16 @@ interface OtherIssue {
 /** The relations of an issue. Both are absent when they were not asked for. */
 export interface LinearRelations {
   parent?: OtherIssue | null;
-  /** Relations that other issues have to this one; `issue` is the other one, for example the blocker. */
-  inverseRelations?: { nodes: Array<{ type: string; issue: OtherIssue }>; pageInfo: { hasNextPage: boolean } };
+  /** Relations that other issues have to this one; `issue` is the other one, for example the blocker, or null when the key may not see it. */
+  inverseRelations?: { nodes: Array<{ type: string; issue: OtherIssue | null }>; pageInfo: { hasNextPage: boolean } };
 }
 
 /** An item with the relations it has. */
 export interface RelatedItem {
   id?: string;
   parent?: string;
+  /** The issue that Linear named as the parent at the last sync. */
+  linearParent?: string;
   dependencies?: Array<{ id?: string; kind: string; source_kind?: string }>;
 }
 
@@ -40,7 +43,15 @@ export interface RelationChange {
   relation: string;
   /** Id of the item to change. */
   item: string;
-  options: { parent: string } | { dep: [string] } | { depRemove: [string] };
+  options: { parent: string } | { unset: ["parent"] } | { dep: [string] } | { depRemove: [string] };
+}
+
+/** The pm value that names a dependency from Linear. */
+export const linearDependency = (id: string, kind: string): string => `id=${id},kind=${kind},source_kind=${SOURCE}`;
+
+/** The blockers of an item that came from Linear, as pm values. */
+export function linearBlockers({ dependencies = [] }: RelatedItem): string[] {
+  return dependencies.flatMap(({ id, kind, source_kind }) => id && kind === "blocked_by" && source_kind === SOURCE ? [linearDependency(id, kind)] : []);
 }
 
 /** Why the import did not write a relation. */
@@ -54,8 +65,8 @@ export interface RelationLeftOut {
 /**
  * Compare the relations of issues with those of their items.
  *
- * Linear decides about a parent when it names one; a parent that only pm knows
- * stays. "blocks" becomes `blocked_by` on the blocked item and "related" the
+ * Linear decides about a parent when it names one, or when it named the one that
+ * the item has; any other parent stays. "blocks" becomes `blocked_by` on the blocked item and "related" the
  * kind that the registry has for it. Duplicates and Linear's own suggestions
  * say nothing about the work and are not read.
  *
@@ -83,29 +94,71 @@ export function planRelations(
       if (!target) leftOut.push({ ...named, reason: "not in the tracker" });
       else if (target !== own.parent) changes.push({ ...named, item: own.id, options: { parent: target } });
     }
+    if (parent === null && !ignores("parent") && own.parent && own.linearParent && itemOf(own.linearParent)?.id === own.parent) {
+      changes.push({ key, other: own.parent, relation: "parent", item: own.id, options: { unset: ["parent"] } });
+    }
     if (!inverseRelations || ignores("relations")) continue;
     const present = own.dependencies ?? [], shown = new Set<string>();
     for (const { type, issue } of inverseRelations.nodes) {
-      if (type !== "blocks" && type !== "related") continue;
+      if (!issue || type !== "blocks" && type !== "related") continue;
       const kind = kinds[type], target = itemOf(issue.id)?.id, named = { key, other: issue.identifier, relation: type };
       shown.add(`${kind} ${issue.id}`);
       if (!kind || !target) leftOut.push({ ...named, reason: kind ? "not in the tracker" : "no pm kind" });
-      else if (!present.some((row) => row.id === target && row.kind === kind)) changes.push({ ...named, item: own.id, options: { dep: [`id=${target},kind=${kind},source_kind=${SOURCE}`] } });
+      else if (!present.some((row) => row.id === target && row.kind === kind)) changes.push({ ...named, item: own.id, options: { dep: [linearDependency(target, kind)] } });
     }
-    // Of too many relations only some are shown, so a missing one can still exist.
-    if (inverseRelations.pageInfo.hasNextPage) continue;
+    // Of too many relations only some are shown, and some are hidden from the key, so a missing one can still exist.
+    if (inverseRelations.pageInfo.hasNextPage || inverseRelations.nodes.some(({ issue }) => !issue)) continue;
     for (const { id: target, kind, source_kind } of present) {
       const other = target && linearIdOf(target);
       if (source_kind !== SOURCE || !other || shown.has(`${kind} ${other}`)) continue;
-      changes.push({ key, other: target, relation: kind, item: own.id, options: { depRemove: [`id=${target},kind=${kind},source_kind=${SOURCE}`] } });
+      changes.push({ key, other: target, relation: kind, item: own.id, options: { depRemove: [linearDependency(target, kind)] } });
     }
   }
   return { changes, leftOut };
 }
 
+/** The pm options of an update that writes relations. */
+export type RelationOptions = { parent?: string; unset?: string[]; dep?: string[]; depRemove?: string[] };
+
 /** Join changes of one item into the options of one update. */
-export function relationOptions(changes: readonly RelationChange[]): { parent?: string; dep?: string[]; depRemove?: string[] } {
-  const all = changes.map(({ options }) => options as { parent?: string; dep?: string[]; depRemove?: string[] });
-  const parent = all.find((options) => options.parent)?.parent, dep = all.flatMap((options) => options.dep ?? []), depRemove = all.flatMap((options) => options.depRemove ?? []);
-  return { ...(parent ? { parent } : {}), ...(dep.length ? { dep } : {}), ...(depRemove.length ? { depRemove } : {}) };
+function relationOptions(changes: readonly RelationChange[]): RelationOptions {
+  const joined: RelationOptions = {};
+  for (const { options } of changes) for (const [key, value] of Object.entries(options)) {
+    if (key === "parent") joined.parent = value as string;
+    else (joined[key as "unset" | "dep" | "depRemove"] ??= []).push(...value as string[]);
+  }
+  return joined;
+}
+
+/**
+ * Write changes with one update per item.
+ *
+ * When pm refuses an update, each of its relations is tried on its own, so that
+ * only the refused one is left out. A refusal can depend on another change: an
+ * issue cannot go below its own child before the child has moved. The refused
+ * ones are therefore tried again as long as one more of them succeeds.
+ *
+ * @param changes - The changes of a plan.
+ * @param update - Writes options to an item and throws when pm refuses them.
+ * @returns The written changes, and the refused ones with the last answer of pm.
+ */
+export async function writeRelations(changes: readonly RelationChange[], update: (item: string, options: RelationOptions) => Promise<unknown>): Promise<{ written: RelationChange[]; refused: Map<RelationChange, string> }> {
+  const written: RelationChange[] = [];
+  let refused = new Map<RelationChange, string>();
+  /** Write some changes of one item. */
+  const attempt = async (item: string, some: RelationChange[]): Promise<boolean> => {
+    try { await update(item, relationOptions(some)); written.push(...some); return true; }
+    catch (error) { for (const change of some) refused.set(change, (error as Error).message); return false; }
+  };
+  for (let open = [...changes], before = Infinity; open.length && open.length < before;) {
+    before = open.length;
+    refused = new Map();
+    for (const item of new Set(open.map((change) => change.item))) {
+      const own = open.filter((change) => change.item === item);
+      if (own.length > 1 && await attempt(item, own)) continue;
+      for (const change of own) if (await attempt(item, [change])) refused.delete(change);
+    }
+    open = [...refused.keys()];
+  }
+  return { written, refused };
 }

@@ -160,12 +160,17 @@ A sync also keeps what an issue belongs to and what it waits for:
 | "blocked by" | dependency `blocked_by` on the blocked item |
 | "related to" | dependency `related` on one of the two items |
 
-Each dependency names Linear as its source (`source_kind=linear`). A sync removes only
-those, once Linear no longer has them; relations that you made in pm stay. A parent
-that Linear names replaces the one in pm, and a parent that only pm knows stays.
+Each dependency names Linear as its source (`source_kind=linear`), and the link marker of
+an item names the parent that Linear gave it. A sync removes only those, once Linear no
+longer has them; relations that you made in pm stay. A parent that Linear names replaces
+the one in pm.
 
-The other issue needs an item in this tracker, so sync both teams when a relation
-crosses them. The receipt counts `relations` and `relations_removed`, and names up to
+pm does not start an item whose blocker is open, but Linear does. A blocker from Linear
+therefore does not stop a sync that starts the item; it is there again afterwards.
+
+The other issue needs an item in this tracker. When a relation crosses two teams, sync
+the second team and then the first one again: a relation is written with the issue that
+it points to. The receipt counts `relations` and `relations_removed`, and names up to
 20 of the `relations_left_out` with the reason: not in the tracker, or refused by pm,
 for example for a circle. Up to 40 relations of an issue are read; beyond that a sync
 adds relations and removes none. Duplicates are not read, and a push sends no
