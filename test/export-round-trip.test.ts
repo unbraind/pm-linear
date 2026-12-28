@@ -82,12 +82,15 @@ test("an issue of an interrupted push is not linked twice or across teams", asyn
   assert.match(said.join("\n"), /created ENG-1 for this item in another team\. Push to that team to link it\./);
 });
 
-test("a body that was cleared in pm is cleared in Linear, and indentation stays", async (t) => {
+test("an item without any words clears the text in Linear, and indentation stays", async (t) => {
   const { pm, push, items, issues } = await rememberingLinear(t, []);
   pm("create", "task", "Code", "--description", "    indented\n\ntext");
   await push();
   assert.deepEqual([issues[0]!.description, items()[0]!.description.split("\n").slice(2)], ["    indented\n\ntext", ["    indented", "", "text"]]);
   pm("update", items()[0]!.id, "--body", "");
+  await push();
+  assert.equal(issues[0]!.description, "    indented\n\ntext", "the item still has these words");
+  pm("update", items()[0]!.id, "--description", items()[0]!.description.split("\n")[0]!);
   await push();
   assert.equal(issues[0]!.description, "");
 });
@@ -105,6 +108,14 @@ test("an issue that was not created or could not be linked is reported, and noth
   const { created: linked, skipped: unlinked } = await push();
   assert.deepEqual([linked, unlinked, issues.length], [0, 1, 1]);
   assert.match(said.join("\n"), /Linear issueCreate returned no issue\..*Created ENG-1, but the item could not be linked to it: .*Push again to link it\./s);
+});
+
+test("a sync for a waiting item with a body does not read the ignored description", async (t) => {
+  const { pm, sync, items, issues, id } = await interruptedPush(t);
+  pm("update", id, "--body", "Mine");
+  issues[0]!.description = "-";
+  await sync({ map: "description=ignore" });
+  assert.deepEqual(items().map((item) => [item.body, item.description.startsWith("[linear]")]), [["Mine", true]]);
 });
 
 test("a title that older pushes repeated the identifier in becomes clean", () => {

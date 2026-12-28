@@ -3784,7 +3784,7 @@ export async function syncLinearIssues(
       issue,
       statusMap,
       // The empty body of a waiting item takes Linear's text even when the import ignores descriptions.
-      { ...options.fieldMap, ...(keptByWaiting.has(issue.id) ? { description: "body" } : {}) },
+      { ...options.fieldMap, ...(keptByWaiting.get(issue.id)?.includes("body") === false ? { description: "body" } : {}) },
       options.projectMap ?? { enabled: false, passthrough: false, map: {} },
       options.estimateMapping, previousTags,
     );
@@ -3820,7 +3820,8 @@ export async function syncLinearIssues(
 // push time. For updates we instead address the existing issue by linearId.
 interface LinearCreatePayload {
   title: string;
-  description: string;
+  /** Not set when a linked item has words beside its link but no body: then nobody knows whether Linear's text was cleared, and it stays. */
+  description?: string;
   // pm provenance carried through so a re-import is idempotent.
   pmId?: string;
   pmStatus?: string;
@@ -3913,7 +3914,7 @@ export function itemToLinearPayload(
   const labels = rawTags.filter((tag) => tag.startsWith(ESTIMATE_TAG) && !ownsUnitContract ? true : !isReservedExportTag(tag)).map((tag) => decodeEstimateLabel(tag, provenance?.linear_id));
   const payload: LinearCreatePayload = {
     title: titleWithoutIdentifier(item.title ?? "(untitled)", provenance?.linear_url),
-    description: item.body || (provenance ? "" : item.description || ""),
+    ...(provenance && !item.body && descriptionText(item.description) ? {} : { description: item.body || (provenance ? "" : item.description || "") }),
     pmId: item.id,
     pmStatus: item.status,
     priority: mapPriorityToLinear(item.priority),
@@ -3983,7 +3984,7 @@ async function createIssue(apiKey: string, { id, teamId, ...values }: Record<str
   }
 }
 
-/** Save the link to a new issue in its item. The item's own words stay behind the marker. If Linear got the description because there is no body, it becomes the body as well: an empty body of a linked item means that the text was cleared. */
+/** Save the link to a new issue in its item. The item's own words stay behind the marker. If Linear got the description because there is no body, it becomes the body as well, where later changes are pushed from. */
 async function linkItem(pmRoot: string, id: string, issue: CreatedIssue, sent: string): Promise<void> {
   const runtime = await importRuntimeSdk();
   const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
@@ -5093,7 +5094,7 @@ export default defineExtension({
             await updateIssue(apiKey, linkedId, input);
           } else {
             const issue = await createIssue(apiKey, { ...input, id: payload.newId!, teamId: teamCtx.teamId });
-            await linkItem(ctx.pm_root, payload.pmId!, issue, payload.description).catch((error: unknown) => {
+            await linkItem(ctx.pm_root, payload.pmId!, issue, payload.description!).catch((error: unknown) => {
               throw new Error(`Created ${issue.identifier}, but the item could not be linked to it: ${(error as Error).message} Push again to link it.`);
             });
           }

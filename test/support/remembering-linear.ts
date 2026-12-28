@@ -18,7 +18,7 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
   /** Answer one request from the kept issues. */
   const answer = (query: string, { id, input }: { id: string; input: Record<string, string> }): object | undefined => {
     const known = issues.find((row) => row.id === (id ?? input?.id));
-    const fields = { title: input?.title, description: input?.description, ...(input?.stateId ? { state: STATES[input.stateId] } : {}) };
+    const fields = { title: input?.title, ...(input?.description === undefined ? {} : { description: input.description }), ...(input?.stateId ? { state: STATES[input.stateId] } : {}) };
     if (query.includes("issueCreate")) {
       if (known) return { errors: [{ message: "Entity Issue with this id already exists" }] };
       next.during?.();
