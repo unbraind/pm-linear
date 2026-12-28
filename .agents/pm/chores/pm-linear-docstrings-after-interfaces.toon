@@ -2,19 +2,23 @@ id: pm-linear-docstrings-after-interfaces
 title: Describe the declarations that the docstring check did not see
 description: The docstring check skipped declarations after exported interfaces. Write the missing docstrings in index.ts.
 type: Chore
-status: in_progress
+status: closed
 priority: 2
 tags: []
 created_at: "2026-12-28T00:19:33.814Z"
-updated_at: "2026-12-28T00:22:17.109Z"
-assignee: pi-glm
-claim_principal: pi-glm
+updated_at: "2026-12-28T00:26:40.038Z"
+closed_at: "2026-12-28T00:26:38.053Z"
+completed_at: "2026-12-28T00:26:38.053Z"
 author: pi-agent
 acceptance_criteria: The fixed check (ops/docstring-gap/check.mts) reports 0 missing.
+resolution: Docstrings for every declaration after an exported interface; only comments changed
+expected_result: The corrected docstring check finds nothing
+actual_result: 0 missing of 187; the source without comments is identical to main
 comments[1]{created_at,author,text}:
   "2026-12-28T00:22:16.282Z",pi-glm,"Wrote 31 docstrings in index.ts for the declarations the docstring check skipped after exported interfaces (comments directly above a declaration became its docstring; where a banner comment precedes, the docstring was added below the banner). Fixed check reports 0 missing of 187. Build, typecheck, lint, docstring gate, duplication gate and changelog:check pass."
 files[1]{path,scope,note}:
   index.ts,project,docstrings
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
   "npm run build && npm run typecheck && npm run lint && npm run docstring && npm run duplication && npm run changelog:check",project,pi-glm,"2026-12-28T00:22:17.076Z",local_mutation,docs/after-interfaces
+close_reason: Every declaration that the old check skipped has a true docstring
 body: ""
