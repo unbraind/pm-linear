@@ -13,7 +13,8 @@ test("a sync cancels an item that an older import closed", async (t) => {
   assert.equal((await sync()).status, "canceled", "and leaves it so");
 });
 
-test("an export moves a canceled item's issue to Canceled", () => {
+test("an export leaves the state of a canceled issue alone, unless a map names one", () => {
   const payload = itemToLinearPayload({ id: "pm-1", title: "Dropped", status: "canceled" } as Parameters<typeof itemToLinearPayload>[0]);
-  assert.equal(buildExportMutationPlan(payload, {}, "ENG").targetStateName, "Canceled");
+  assert.equal(buildExportMutationPlan(payload, {}, "ENG").targetStateName, null);
+  assert.equal(buildExportMutationPlan(payload, { canceled: "Won't fix" }, "ENG").targetStateName, "Won't fix");
 });

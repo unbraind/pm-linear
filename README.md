@@ -549,7 +549,9 @@ The importer maps every Linear issue to one of these pm statuses — `open`,
 
 Work that Linear canceled does not count as done. Items from an older import,
 which closed them, become canceled with the next sync. To keep the old mapping, map each such state
-of your team, for example `--status-map "Canceled=closed"`.
+of your team, for example `--status-map "Canceled=closed"`. An export leaves the
+Linear state of a canceled item alone, unless a map names one, for example
+`--status-map "Canceled=canceled"`.
 
 A `--status-map "Linear State=pm_status,…"` overrides this heuristic
 (matched **case-insensitively** on the Linear state name) and is inverted to

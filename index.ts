@@ -581,7 +581,7 @@ const DEFAULT_PM_TO_LINEAR_STATE: Record<string, string> = {
   in_progress: "In Progress",
   blocked: "In Progress",
   closed: "Done",
-  canceled: "Canceled",
+  // No default for canceled: Linear has several such states, and the push must not turn a duplicate into another one.
 };
 
 /**
