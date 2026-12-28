@@ -259,7 +259,9 @@ re-emit them as Linear labels, so the round-trip is lossless and clean.
   `--push` is set **and** `LINEAR_API_KEY` is present, and requires `--team <slug>` to
   resolve the target team (and its labels/states). A new issue is linked to its item: the
   item's description gets the marker `[linear] linear_id=… linear_url=…` in front of its
-  own words, which are kept by every later sync. The next push then updates the issue. A
+  own words, which are kept by every later sync. The next push then updates the issue.
+  While an item has words beside its marker but no body, the push leaves the text in
+  Linear alone; to clear that text, remove these words too. A
   push that is interrupted between both steps creates no second issue either, because the
   id of the issue is derived from the item. The `[ENG-1] ` in front of an imported title
   stays in pm; a title that an older version sent back with it is cleaned by the next
