@@ -3319,8 +3319,10 @@ function relationStep(issues: readonly LinearIssue[], linked: Record<string, PmI
       });
       for (const [item, issue] of issueOf) {
         // Somebody chose another parent in pm, and Linear names none any more: the item no longer has a parent from Linear.
-        const { parent, linearParent = "" } = before.get(issue.id) ?? {}, old = before.get(linearParent)?.id;
-        if (issue.parent !== null || !old || old === parent || fieldIsIgnored(fieldMap, "parent")) continue;
+        const { parent, linearParent } = before.get(issue.id) ?? {};
+        if (issue.parent !== null || !linearParent || fieldIsIgnored(fieldMap, "parent")) continue;
+        // With an unknown noted parent, the parent of the item can still be that one.
+        if (parent && [undefined, parent].includes(before.get(linearParent)?.id)) continue;
         await pm.update(item, { description: noted(issue, undefined) }).catch((error: Error) => console.error(`Kept the note about the old parent of ${issue.identifier}: ${error.message}`));
       }
       for (const [{ key, other, relation }, reason] of refused) {
