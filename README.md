@@ -127,17 +127,26 @@ pm linear sync --team <slug> [options]
 #### `--map` field remapping
 
 `--map linearField=pmField[,…]` adjusts how Linear fields feed pm fields at
-import time. The special value `ignore` suppresses a field:
+import time. The special value `ignore` leaves a field to pm: a new item starts
+with the value below, and an existing item keeps its own value on every sync.
 
-| `--map` entry | Effect |
+| `--map` entry | A new item |
 |---------------|--------|
-| `identifier=ignore` | Drop the `[ENG-1] ` prefix from the pm title |
-| `priority=ignore` | Skip priority (pm item gets the default) |
-| `labels=ignore` | Skip label→tag import (also drops the `cycle:<name>` tag) |
-| `status=ignore` | Skip status mapping (pm item stays `open`) |
-| `assignee=ignore` | Suppress the provider value and clear any existing pm assignee |
-| `estimate=ignore` | Skip the `estimate:<points>` context tag |
-| `customer=ignore` | Skip the `customer:<name>` context tag |
+| `identifier=ignore` | Has no `[ENG-1] ` prefix in its title (existing items lose it too) |
+| `title=ignore` | Is called `[ENG-1] (untitled)` |
+| `description=ignore` | Has no body |
+| `priority=ignore` | Gets priority 3 |
+| `labels=ignore` | Has no tags for labels and no `cycle:<name>` tag |
+| `status=ignore` | Is `open` |
+| `assignee=ignore` | Has no assignee; an existing assignee is cleared too |
+| `estimate=ignore` | Has no `estimate:<points>` context tag |
+| `customer=ignore` | Has no `customer:<name>` context tag |
+
+Tags that start with `estimate:`, `linear-estimate:` or `customer:` belong to the
+estimate and the customer; every other tag counts as a label.
+
+Without `ignore`, Linear decides: a sync replaces what you changed in pm. Use
+`--map status=ignore,labels=ignore` when you track progress and tags in pm.
 
 #### `--project-map` project tagging
 
