@@ -11,6 +11,7 @@ import crypto from "node:crypto";
 import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
+import { planRelations, relationOptions, type LinearRelations, type RelatedItem, type RelationLeftOut } from "./relations.ts";
 
 import type * as RuntimeSdk from "@unbrained/pm-cli/sdk/runtime";
 import type * as PublicSdk from "@unbrained/pm-cli/sdk";
@@ -211,7 +212,7 @@ interface LinearAssignee {
  * to the selection set is a deliberate edit here rather than a silent shape
  * drift between the fetched payload and the mapped pm item.
  */
-export interface LinearIssue {
+export interface LinearIssue extends LinearRelations {
   id: string;
   identifier: string;
   title: string;
@@ -277,8 +278,11 @@ const LINEAR_MAX_PAGE_SIZE = 250;
 /** Shared issue-label read bound for import and ownership acquisition. */
 const LINEAR_ISSUE_LABEL_CAP = 128;
 
-/** Issues per request. Linear rejects a query above 10,000 points, and each issue costs about 300 of them, nearly all for its labels. */
-const LINEAR_ISSUES_PER_REQUEST = 30;
+/** Relations per issue that an import reads. */
+const LINEAR_ISSUE_RELATION_CAP = 40;
+
+/** Issues per request. Linear rejects a query above 10,000 points, and each issue costs up to 450 of them, nearly all for its labels and relations. */
+const LINEAR_ISSUES_PER_REQUEST = 20;
 /** Every field consumed by import planning, shared by sync and ownership acquisition. */
 const LINEAR_IMPORT_FIELDS = `
   id identifier title description priority estimate updatedAt
@@ -286,6 +290,8 @@ const LINEAR_IMPORT_FIELDS = `
   state { name type }
   labels(first: ${LINEAR_ISSUE_LABEL_CAP}) { nodes { name } pageInfo { hasNextPage } }
   assignee { name email } dueDate cycle { name } project { name } customer { name } url
+  parent { id identifier }
+  inverseRelations(first: ${LINEAR_ISSUE_RELATION_CAP}) { nodes { type issue { id identifier } } pageInfo { hasNextPage } }
 `;
 
 // ---------------------------------------------------------------------------
@@ -2530,6 +2536,7 @@ async function fetchLinearEstimateTeam(key: string): Promise<LinearEstimateTeam>
   return response.data.teams.nodes[0];
 }
 
+const otherIssueShape: ClosureShape = { kind: "object", fields: { id: closureId, identifier: closureText } };
 const linearIssueShape: Extract<ClosureShape, { kind: "object" }> = { kind: "object", fields: {
   id: closureId, identifier: closureText, title: ownershipText, description: { kind: "nullable", inner: ownershipText },
   priority: { kind: "number", min: 0, max: 4 }, estimate: { kind: "nullable", inner: { kind: "number", min: 0, max: 1000000, fractional: true } },
@@ -2539,7 +2546,12 @@ const linearIssueShape: Extract<ClosureShape, { kind: "object" }> = { kind: "obj
   dueDate: { kind: "nullable", inner: ownershipText }, cycle: { kind: "nullable", inner: { kind: "object", fields: { name: { kind: "nullable", inner: ownershipText } }, optional: ["name"] } },
   assignee: { kind: "nullable", inner: { kind: "object", fields: { name: { kind: "nullable", inner: ownershipText }, email: { kind: "nullable", inner: ownershipText } } } },
   project: ownershipNullableName, customer: ownershipNullableName, url: { kind: "nullable", inner: ownershipText }, updatedAt: closureText,
-}, optional: ["team", "estimate", "cycle", "assignee", "project", "customer", "url", "updatedAt"] };
+  parent: { kind: "nullable", inner: otherIssueShape },
+  inverseRelations: { kind: "object", fields: {
+    nodes: { kind: "array", max: LINEAR_ISSUE_RELATION_CAP, row: { kind: "object", fields: { type: closureText, issue: otherIssueShape } } },
+    pageInfo: { kind: "object", fields: { hasNextPage: closureBoolean } },
+  } },
+}, optional: ["team", "estimate", "cycle", "assignee", "project", "customer", "url", "updatedAt", "parent", "inverseRelations"] };
 const ownershipIssueShape: ClosureShape = { ...linearIssueShape, optional: linearIssueShape.optional!.filter((key) => key !== "updatedAt") };
 const importIssueShape: ClosureShape = { ...linearIssueShape, fields: { ...linearIssueShape.fields, labels: { ...(linearIssueShape.fields.labels as Extract<ClosureShape, { kind: "object" }>), optional: ["pageInfo"] } } };
 /** Validate optional import connections and every consumed page coordinate before planning. */
@@ -3098,8 +3110,21 @@ export interface LinearImportOutcome {
   remedy?: string;
 }
 
+/** What an import did with the relations of its issues. Each field is absent when there is nothing to tell; a dry run tells what an import would do. */
+export interface LinearRelationReport {
+  /** Parents, blockers and related issues that the items got. */
+  relations?: number;
+  /** Relations from Linear that Linear no longer has. */
+  relations_removed?: number;
+  /** Relations that could not be written: how many, and at most {@link LEFT_OUT_LIMIT} of them with their reasons. */
+  relations_left_out?: { count: number; relations: RelationLeftOut[] };
+}
+
+/** How many left-out relations a receipt names; the count is always complete. */
+const LEFT_OUT_LIMIT = 20;
+
 /** Native write receipt shared by imports; it contains no fetched provider payloads. */
-export interface LinearImportReceipt {
+export interface LinearImportReceipt extends LinearRelationReport {
   /** False when any row failed, conflicted or remains unconfirmed; filtering alone succeeds. */
   success?: boolean;
   /** Host process status, shared by SDK receipts and every CLI renderer. */
@@ -3171,6 +3196,9 @@ function formatImportResult(result: SyncResult, teamSource: "flag" | "env", coun
     ...(result.schema ? { schema: result.schema } : {}),
     ...(result.importMode ? { importMode: result.importMode, importResults: result.importResults, unconfirmed: result.unconfirmed ?? 0, atomic: false } : {}),
     ...(result.estimateSkips ? { estimateSkips: result.estimateSkips, omittedEstimateSkips: result.omittedEstimateSkips } : {}),
+    ...(result.relations ? { relations: result.relations } : {}),
+    ...(result.relations_removed ? { relations_removed: result.relations_removed } : {}),
+    ...(result.relations_left_out ? { relations_left_out: result.relations_left_out } : {}),
     dryRun: Boolean(result.dryRun),
   };
 }
@@ -3221,6 +3249,51 @@ function ambiguousLinearIds(items: PmItem[]): Set<string> {
 /** Whether an item has the link marker of an issue. */
 function isLinked({ id, description }: PmItem): boolean {
   return Boolean(id && parseProvenance(description)?.linear_id);
+}
+
+/**
+ * Give the items of an import the parents, blockers and related issues that
+ * Linear has, and take away those from Linear that it no longer has. An item
+ * gets one update. When pm refuses it, for example for a circle, each relation
+ * is tried on its own, so that only the refused one is left out.
+ */
+async function syncRelations(pmRoot: string, issues: readonly LinearIssue[], results: readonly LinearImportOutcome[], { fieldMap = {}, dryRun }: SyncOptions): Promise<LinearRelationReport> {
+  const settled = new Map(results.flatMap(({ id, linearId, action }) => id && linearId && ["created", "updated", "unchanged"].includes(action) ? [[linearId, id]] : []));
+  const items: Array<PmItem & RelatedItem> = await readPmItems(pmRoot);
+  const linked = indexItemsByLinearId(items);
+  const linearIds = new Map(Object.entries(linked).map(([linearId, { id }]) => [id, linearId]));
+  const runtime = await importRuntimeSdk();
+  const { changes, leftOut } = planRelations(
+    issues.filter(({ id }) => settled.has(id)),
+    // An item that a dry run would create is not in the tracker yet.
+    (linearId) => ownMappingValue(linked, linearId) ?? (settled.has(linearId) ? { id: settled.get(linearId) } : undefined),
+    (id) => linearIds.get(id),
+    (await loadImportSdk()).resolveWorkspaceRelationshipKindRegistry!(),
+    (field) => fieldIsIgnored(fieldMap, field),
+  );
+  let written = changes;
+  if (!dryRun) {
+    const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
+    written = [];
+    for (const item of new Set(changes.map((change) => change.item))) {
+      const own = changes.filter((change) => change.item === item);
+      try { await pm.update(item, relationOptions(own)); written.push(...own); continue; }
+      catch { /* One of them is refused; the loop below finds out which. */ }
+      for (const change of own) {
+        try { await pm.update(item, relationOptions([change])); written.push(change); }
+        catch (error) {
+          const { key, other, relation } = change;
+          console.error(`Left out the relation "${relation}" of ${key} to ${other}: ${(error as Error).message}`);
+          leftOut.push({ key, other, relation, reason: "refused by pm" });
+        }
+      }
+    }
+  }
+  const removed = written.filter(({ options }) => "depRemove" in options).length, added = written.length - removed;
+  return {
+    ...(added ? { relations: added } : {}), ...(removed ? { relations_removed: removed } : {}),
+    ...(leftOut.length ? { relations_left_out: { count: leftOut.length, relations: leftOut.slice(0, LEFT_OUT_LIMIT) } } : {}),
+  };
 }
 
 /** Index existing pm items by their stored Linear id (parsed from the provenance
@@ -3810,7 +3883,9 @@ export async function syncLinearIssues(
   if (prepared.some((entry) => scaleAwareIds.has(entry.linearId)) && prepared.some((entry) => !scaleAwareIds.has(entry.linearId)))
     throw new LinearEstimateRefusal("estimate_input_invalid", "Import a complete selected batch with team scale metadata on every issue; do not mix legacy and scale-aware writes.");
   const applied = await importEstimateBatch(pm_root, options, prepared, skipped, revisions, dependencies.onEstimateBoundary, dependencies.projectionForce);
-  const result = { ...applied, issues, importResults: [...filteredResults, ...applied.importResults!], ...(schema ? { schema } : {}) };
+  // The isolated copy of the ownership preview compares fields only.
+  const relations = dependencies.projectionForce ? {} : await syncRelations(pm_root, issues, applied.importResults!, options);
+  const result = { ...applied, ...relations, issues, importResults: [...filteredResults, ...applied.importResults!], ...(schema ? { schema } : {}) };
   return { ...result, ...linearImportStatus(result) };
 }
 

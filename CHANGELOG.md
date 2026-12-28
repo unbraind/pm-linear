@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Import parents, blockers and related issues from Linear ([pm-linear-import-relations](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-import-relations.toon))
+
 ## 2026.12.28 - 2026-12-28
 
 ### Added
