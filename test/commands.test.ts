@@ -34,6 +34,7 @@ import {
   closeServer,
   getPort,
   onBody,
+  olderIssues,
 } from "./support/linear-fixtures.ts";
 
 import {
@@ -523,7 +524,8 @@ async function issuesServerTeamPush(error?: string): Promise<LinearServer> {
   const created = { id: "lin-1", identifier: "ENG-NEW", url: "https://linear.app/issue/ENG-NEW" };
   const server = http.createServer((req, res) => {
     onBody(req, (body) => {
-      const response = body.includes("teams(") ? { data: { teams: { nodes: [team] } } }
+      const linked = olderIssues((JSON.parse(body) as { variables?: unknown }).variables);
+      const response = linked ? JSON.parse(linked) as object : body.includes("teams(") ? { data: { teams: { nodes: [team] } } }
         : error ? { errors: [{ message: error }] } : { data: { issueCreate: { success: true, issue: created } } };
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(response));

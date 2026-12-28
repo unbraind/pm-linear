@@ -27,7 +27,9 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { assertReceiptFields, commandError, onBody, createWorkspaceItem, managedWorkspace, withLinearEnv, workspaceDispatch, makeHarnessGetter, freshWorkspace, itemCount, issue, issuesPage, withEnv, defaultSchemaResponse, listen, closeServer, getPort } from "./support/linear-fixtures.ts";
+import { assertReceiptFields, commandError, onBody, createWorkspaceItem, managedWorkspace, withLinearEnv, workspaceDispatch, makeHarnessGetter, freshWorkspace, itemCount, issue, issuesPage, withEnv, defaultSchemaResponse, listen, closeServer, getPort,
+  olderIssues,
+} from "./support/linear-fixtures.ts";
 
 
 import { installLinearCli } from "./support/installed-cli.ts";
@@ -219,7 +221,7 @@ test("fetchAllLinearIssues follows GraphQL cursor pagination up to the limit", a
 
   assert.equal(pages, 2, "exactly two pages fetched");
   assert.equal(server.received[1]?.variables?.after, "cursor-1");
-  assert.equal(server.received[1]?.variables?.first, 98);
+  assert.deepEqual(server.received.map(({ variables }) => variables?.first), [30, 30], "no request asks for more than Linear accepts");
 });
 
 test("fetchAllLinearIssues stops when a page has no nodes (empty result)", async (t) => {
@@ -514,8 +516,10 @@ function teamResponse(): string {
   });
 }
 
-/** Answer what a push reads: the team, and after a failed create whether the issue exists, which it does not. */
-function pushRead(query: string | undefined): LinearResponseSpec | undefined {
+/** Answer what a push reads: the linked issues, the team, and after a failed create whether the issue exists, which it does not. */
+function pushRead(query: string | undefined, variables?: unknown): LinearResponseSpec | undefined {
+  const linked = olderIssues(variables);
+  if (linked) return { body: linked };
   if (query?.includes("teams(")) return { body: teamResponse() };
   return query?.includes("issue(id:") ? { body: JSON.stringify({ data: { issue: null } }) } : undefined;
 }
@@ -551,9 +555,10 @@ test("sync writes and then updates optional deadline and assignee fields", async
 
 test("export --push creates fresh issues and updates linked issues through the real API", async (t) => {
   let mutationCalls = 0;
-  const server = await startLinearServer(({ query }) => {
+  const server = await startLinearServer(({ query, variables }) => {
+    const read = pushRead(query, variables);
+    if (read) return read;
     if (query?.includes("issues(")) return { body: issuesPage([issue("ENG-1")]) };
-    if (query?.includes("teams(")) return { body: teamResponse() };
     mutationCalls++;
     return { body: mutationOk("ENG-NEW") };
   });
@@ -675,8 +680,9 @@ for (const [title, team, seedTitle, identifier, fields] of [
 
 test("export --push includes deadline fields for both create and update", async (t) => {
   let mutations = 0;
-  const server = await startLinearServer(({ query }) => {
-    if (query?.includes("teams(")) return { body: teamResponse() };
+  const server = await startLinearServer(({ query, variables }) => {
+    const read = pushRead(query, variables);
+    if (read) return read;
     mutations++;
     return { body: mutationOk(`ENG-DUE-${mutations}`) };
   });
@@ -721,8 +727,8 @@ test("export --push resolves a cycle tag to a concrete cycleId on the create inp
 
 test("export --push isolates a per-item mutation failure and continues the batch", async (t) => {
   let mutations = 0, failedRows = 2, issues = 0;
-  const server = await startLinearServer(({ query }) => {
-    const read = pushRead(query);
+  const server = await startLinearServer(({ query, variables }) => {
+    const read = pushRead(query, variables);
     if (read) return read;
     mutations++;
     return { body: mutations <= failedRows ? JSON.stringify({ errors: [{ message: "boom" }] }) : mutationOk(`ENG-${++issues}`) };
@@ -750,7 +756,8 @@ test("export --push isolates a per-item mutation failure and continues the batch
 test("identity export class: duplicate native provenance is retained for reads but never becomes a mutation plan or push", async (t) => {
   let mutations = 0;
   const server = await startLinearServer(({ query, variables }) => {
-    if (query?.includes("teams(")) return { body: teamResponse() };
+    const read = pushRead(query, variables);
+    if (read) return read;
     mutations++; assert.notEqual(variables?.id, "remote-duplicate", "ambiguous target must never be submitted");
     return { body: mutationOk("ENG-independent") };
   });

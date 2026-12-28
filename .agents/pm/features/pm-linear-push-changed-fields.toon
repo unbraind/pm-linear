@@ -1,0 +1,26 @@
+id: pm-linear-push-changed-fields
+title: A push sends only what changed in pm
+description: "A push sent every field of every linked issue. It moved issues from In Review to In Progress, gave issues without a priority the 3 of the import, sent state and label ids of the --team team to issues of other teams, and sent the status although the export map ignored it. Labels, states and cycles beyond the first 50 of a team were not found."
+type: Feature
+status: closed
+priority: 1
+tags[2]: export,sync
+created_at: "2026-12-28T04:49:11.663Z"
+updated_at: "2026-12-28T04:49:20.026Z"
+closed_at: "2026-12-28T04:49:18.708Z"
+completed_at: "2026-12-28T04:49:18.708Z"
+author: claude-orchestrator
+estimated_minutes: 150
+acceptance_criteria: An unchanged item sends nothing; a changed one sends its changed fields; states and labels are resolved in the team of the issue; the export map leaves the named fields alone; an issue that Linear does not show is reported
+resolution: "The push reads linked issues 50 at a time, reads Linear's values as the import does, and sends the differences with ids of the issue's own team"
+expected_result: A push after a sync sends nothing
+actual_result: "Six new tests pass, and 159 neighbouring ones"
+files[2]{path,scope,note}:
+  index.ts,project,"readCurrentIssues, issueInput, changedInput"
+  test/export-changed-fields.test.ts,project,six tests
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/export-changed-fields.test.ts,project,claude-orchestrator,"2026-12-28T04:49:17.363Z",local_mutation,feat/push-changed-fields
+docs[1]{path,scope,note}:
+  README.md,project,Changed fields and the export map
+close_reason: Pushes send changed fields only
+body: Same approach as pm-jira#319. Reported by the review of pm-linear#318 and #319.

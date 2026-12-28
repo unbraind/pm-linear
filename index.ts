@@ -272,11 +272,13 @@ interface LinearViewerData {
   viewer?: { id?: string };
 }
 
-// Linear's GraphQL API caps `first` at 250 per page; request at most that and
-// follow pageInfo.endCursor for the rest.
+// Linear's GraphQL API caps `first` at 250 per page, so no answer has more rows.
 const LINEAR_MAX_PAGE_SIZE = 250;
 /** Shared issue-label read bound for import and ownership acquisition. */
 const LINEAR_ISSUE_LABEL_CAP = 128;
+
+/** Issues per request. Linear rejects a query above 10,000 points, and each issue costs about 300 of them, nearly all for its labels. */
+const LINEAR_ISSUES_PER_REQUEST = 30;
 /** Every field consumed by import planning, shared by sync and ownership acquisition. */
 const LINEAR_IMPORT_FIELDS = `
   id identifier title description priority estimate updatedAt
@@ -930,7 +932,7 @@ export interface ImportRequestPlan {
  * without touching the network. Used by --dry-run so the preview is the literal
  * request, and by fetchAllLinearIssues so there is a single source of truth.
  * The team key is uppercased and `first` is clamped to at least 1 and at most
- * Linear's maximum page size. */
+ * the number of issues that Linear accepts in one request. */
 export function buildImportRequestPlan(
   team: string,
   limit: number,
@@ -953,7 +955,7 @@ export function buildImportRequestPlan(
   };
   const variables: Record<string, unknown> = {
     team: team.toUpperCase(),
-    first: Math.min(Math.max(limit, 1), LINEAR_MAX_PAGE_SIZE),
+    first: Math.min(Math.max(limit, 1), LINEAR_ISSUES_PER_REQUEST),
     after,
   };
   if (flags.project) variables.project = project;
@@ -3819,7 +3821,8 @@ export async function syncLinearIssues(
 // real create, so callers must supply --team and we resolve it to an id at
 // push time. For updates we instead address the existing issue by linearId.
 interface LinearCreatePayload {
-  title: string;
+  /** Not set when the export leaves the title of a linked issue alone. */
+  title?: string;
   /** Not set when a linked item has words beside its link but no body: then nobody knows whether Linear's text was cleared, and it stays. */
   description?: string;
   // pm provenance carried through so a re-import is idempotent.
@@ -3912,13 +3915,15 @@ export function itemToLinearPayload(
   const contract = readLinearEstimate(rawTags).contract;
   const ownsUnitContract = Boolean(provenance?.linear_id && contract && (contract.points ?? undefined) === parseEstimateTag(rawTags));
   const labels = rawTags.filter((tag) => tag.startsWith(ESTIMATE_TAG) && !ownsUnitContract ? true : !isReservedExportTag(tag)).map((tag) => decodeEstimateLabel(tag, provenance?.linear_id));
+  /** Whether this export leaves a field of a linked issue alone. A new issue needs its texts. */
+  const leaves = (field: string) => provenance !== undefined && fieldIsIgnored(fieldMap, field);
   const payload: LinearCreatePayload = {
-    title: titleWithoutIdentifier(item.title ?? "(untitled)", provenance?.linear_url),
-    ...(provenance && !item.body && descriptionText(item.description) ? {} : { description: item.body || (provenance ? "" : item.description || "") }),
+    ...(leaves("title") ? {} : { title: titleWithoutIdentifier(item.title ?? "(untitled)", provenance?.linear_url) }),
+    ...(leaves("description") || provenance && !item.body && descriptionText(item.description) ? {} : { description: item.body || (provenance ? "" : item.description || "") }),
     pmId: item.id,
-    pmStatus: item.status,
-    priority: mapPriorityToLinear(item.priority),
-    labels,
+    ...(fieldIsIgnored(fieldMap, "status") ? {} : { pmStatus: item.status }),
+    ...(fieldIsIgnored(fieldMap, "priority") ? {} : { priority: mapPriorityToLinear(item.priority) }),
+    labels: fieldIsIgnored(fieldMap, "labels") ? [] : labels,
     alreadyInLinear: provenance !== undefined,
     ...(provenance ? {} : { newId: newIssueId(item) }),
     linearId: provenance?.linear_id || undefined,
@@ -3939,9 +3944,9 @@ query($key: String!) {
   teams(filter: { key: { eq: $key } }, first: 1) {
     nodes {
       id
-      states { nodes { id name } }
-      labels { nodes { id name } }
-      cycles { nodes { id name number } }
+      states(first: 250) { nodes { id name } }
+      labels(first: 250) { nodes { id name } }
+      cycles(first: 250) { nodes { id name number } }
     }
   }
 }
@@ -4169,6 +4174,103 @@ export function applyPushDynamicFields(
       );
     }
   }
+}
+
+/** An issue as Linear shows it before an update. */
+interface CurrentIssue {
+  id: string;
+  title: string;
+  description?: string | null;
+  priority: number;
+  estimate?: number | null;
+  dueDate?: string | null;
+  state: { name: string; type: string };
+  team: { key: string };
+  cycle?: { name?: string | null; number?: number | null } | null;
+  labels: { nodes: Array<{ id: string; name: string }>; pageInfo?: { hasNextPage: boolean } };
+}
+
+const CURRENT_ISSUES_QUERY = `
+query($ids: [ID!]!) {
+  issues(filter: { id: { in: $ids } }, first: ${LINEAR_ISSUES_PER_REQUEST}, includeArchived: true) {
+    nodes {
+      id title description priority estimate dueDate
+      state { name type }
+      team { key }
+      cycle { name number }
+      labels(first: ${LINEAR_ISSUE_LABEL_CAP}) { nodes { id name } pageInfo { hasNextPage } }
+    }
+  }
+}
+`.trim();
+
+/** Read the linked issues of a push, so that each update carries only what differs. An issue that Linear does not return is missing in the map, and one whose request failed has the error. */
+async function readCurrentIssues(apiKey: string, ids: readonly string[]): Promise<Map<string, CurrentIssue | Error>> {
+  const found = new Map<string, CurrentIssue | Error>();
+  for (let start = 0; start < ids.length; start += LINEAR_ISSUES_PER_REQUEST) {
+    const page = ids.slice(start, start + LINEAR_ISSUES_PER_REQUEST);
+    try {
+      const { errors, data } = await linearRequest<{ issues?: { nodes?: CurrentIssue[] } }>(apiKey, CURRENT_ISSUES_QUERY, { ids: page });
+      const nodes = data?.issues?.nodes;
+      if (!nodes) throw new Error(`Linear could not read the linked issues: ${errors?.map(({ message }) => message).join("; ") ?? "the answer has no issues"}`);
+      for (const issue of nodes) found.set(issue.id, issue);
+    } catch (error) {
+      // A malformed answer stops the push here, before it has written anything.
+      if (error instanceof LinearSourceRefusal) throw error;
+      for (const id of page) found.set(id, error as Error);
+    }
+  }
+  return found;
+}
+
+/** Whether two names mean the same to Linear, which compares them without case. */
+function sameName(a: string | number | null | undefined, b: string | null | undefined): boolean {
+  return String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
+}
+
+/** The values that a push sends for an item, with the names resolved in the team of its issue. */
+function issueInput(payload: LinearCreatePayload, team: TeamContext, stateName: string | undefined): Record<string, unknown> {
+  const stateId = stateName ? ownMappingValue(team.statesByName, stateName.trim().toLowerCase()) : undefined;
+  const labelIds = resolveLabelIds(payload.labels, team.labelsByName);
+  const input: Record<string, unknown> = {
+    title: payload.title,
+    description: payload.description,
+    ...(stateId ? { stateId } : {}),
+    ...(typeof payload.priority === "number" ? { priority: payload.priority } : {}),
+    ...(labelIds.length > 0 ? { labelIds } : {}),
+    ...(payload.dueDate ? { dueDate: payload.dueDate } : {}),
+  };
+  applyPushDynamicFields(input, payload, team.cyclesByName);
+  return input;
+}
+
+/**
+ * The values of a linked item that differ from its issue. Linear's values are read as the import reads them: several
+ * states, "no priority" and names in other case give the same item, so they are no change.
+ */
+function changedInput(payload: LinearCreatePayload, current: CurrentIssue, team: TeamContext, stateName: string | undefined, statusMap: Record<string, string>): Record<string, unknown> {
+  const sameCycle = [current.cycle?.name, current.cycle?.number].some((name) => name !== null && name !== undefined && sameName(name, payload.cycleName));
+  const input = issueInput({ ...payload, cycleName: sameCycle ? undefined : payload.cycleName }, team, stateName);
+  const own = current.labels.nodes, tags = payload.labels!;
+  const kept = own.filter(({ name }) => tags.some((tag) => sameName(tag, name)));
+  const added = resolveLabelIds(tags.filter((tag) => !own.some(({ name }) => sameName(tag, name))), team.labelsByName);
+  // Without one known label the item says nothing about them, for example after an import that ignored them.
+  if (kept.length + added.length > 0) input.labelIds = [...kept.map(({ id }) => id), ...added];
+  // Of too many labels only some are known, so the push can add one but must not replace the list.
+  if (current.labels.pageInfo?.hasNextPage) {
+    delete input.labelIds;
+    if (added.length > 0) input.addedLabelIds = added;
+  }
+  const same = {
+    title: input.title === current.title,
+    description: payload.description?.trimEnd() === (current.description ?? "").trimEnd(),
+    stateId: sameName(stateName, current.state.name) || sameName(resolveStatus(current.state.type, current.state.name, statusMap), payload.pmStatus),
+    priority: payload.priority === current.priority || payload.priority === mapPriority(current.priority),
+    labelIds: kept.length === own.length && added.length === 0,
+    dueDate: payload.dueDate === current.dueDate,
+    estimate: payload.estimate === current.estimate,
+  };
+  return Object.fromEntries(Object.entries(input).filter(([field, value]) => value !== undefined && !same[field as keyof typeof same]));
 }
 
 // ---------------------------------------------------------------------------
@@ -4931,9 +5033,8 @@ export default defineExtension({
       assertPreflightOk(ctx.options);
       const push = readBooleanOption(ctx.options, "push");
       const dryRun = readBooleanOption(ctx.options, "dry-run");
-      const invertedStatusMap = invertStatusMap(
-        parseStatusMap(readStringOption(ctx.options, "status-map"))
-      );
+      const statusMap = parseStatusMap(readStringOption(ctx.options, "status-map"));
+      const invertedStatusMap = invertStatusMap(statusMap);
       const teamSelection = resolveTeamSelection(ctx.options);
       const teamKey = teamSelection?.team;
       const fieldMap = parseFieldMap(readStringOption(ctx.options, "map"));
@@ -5059,8 +5160,18 @@ export default defineExtension({
       // Fresh warn-once budget per push invocation so a later batch isn't muted
       // by an earlier one in the same process.
       resetCycleWarning();
+      const linked = applicablePayloads.flatMap(({ alreadyInLinear, linearId }) => alreadyInLinear && linearId ? linearId : []);
+      const currentIssues = await readCurrentIssues(apiKey, linked);
+      // An issue keeps its team, whose states, labels and cycles have ids of their own.
+      const teams = new Map([[team.toUpperCase(), teamCtx]]);
+      const teamOf = async ({ team: { key } }: CurrentIssue) => {
+        const known = teams.get(key) ?? await resolveTeamContext(apiKey, key);
+        teams.set(key, known);
+        return known;
+      };
       let created = 0;
       let updated = 0;
+      let unchanged = 0;
       let skipped = exportConflicts.length;
       // Per-item failure isolation: a single issueCreate/issueUpdate failure
       // (API error, transient network, etc.) is caught, counted into `skipped`,
@@ -5069,31 +5180,18 @@ export default defineExtension({
       for (const payload of applicablePayloads) {
         const label = payload.linearId ?? payload.pmId ?? payload.title;
         try {
-          // Map pm status -> a concrete Linear workflow-state id for this team,
-          // when one resolves; otherwise leave the state untouched.
+          // Map pm status -> the name of a Linear workflow state; without one the state stays.
           const stateName = resolveLinearStateName(payload.pmStatus, invertedStatusMap);
-          const stateId = stateName
-            ? ownMappingValue(teamCtx.statesByName, stateName.trim().toLowerCase())
-            : undefined;
-
-          // Resolve pm tags -> existing Linear label ids for this team (symmetric
-          // with the importer's labels->tags mapping). Unknown tags are dropped.
-          const labelIds = resolveLabelIds(payload.labels, teamCtx.labelsByName);
-
           const linkedId = payload.alreadyInLinear && payload.linearId ? payload.linearId : undefined;
-          const input: Record<string, unknown> = {
-            title: payload.title,
-            description: payload.description,
-          };
-          if (stateId) input.stateId = stateId;
-          if (typeof payload.priority === "number") input.priority = payload.priority;
-          if (labelIds.length > 0) input.labelIds = labelIds;
-          if (payload.dueDate) input.dueDate = payload.dueDate;
-          applyPushDynamicFields(input, payload, teamCtx.cyclesByName);
           if (linkedId) {
+            const current = currentIssues.get(linkedId);
+            if (current instanceof Error) throw current;
+            if (!current) throw new Error("Linear does not show the linked issue. It was deleted, or this key cannot read it.");
+            const input = changedInput(payload, current, await teamOf(current), stateName, statusMap);
+            if (Object.keys(input).length === 0) { unchanged++; continue; }
             await updateIssue(apiKey, linkedId, input);
           } else {
-            const issue = await createIssue(apiKey, { ...input, id: payload.newId!, teamId: teamCtx.teamId });
+            const issue = await createIssue(apiKey, { ...issueInput(payload, teamCtx, stateName), id: payload.newId!, teamId: teamCtx.teamId });
             await linkItem(ctx.pm_root, payload.pmId!, issue, payload.description!).catch((error: unknown) => {
               throw new Error(`Created ${issue.identifier}, but the item could not be linked to it: ${(error as Error).message} Push again to link it.`);
             });
@@ -5110,7 +5208,7 @@ export default defineExtension({
       }
       console.error(
         `Pushed ${created + updated} issue(s) to Linear team ${team.toUpperCase()} ` +
-          `(${created} created, ${updated} updated)` +
+          `(${created} created, ${updated} updated, ${unchanged} without changes)` +
           (skipped > 0 ? ` — ${skipped} skipped (see errors above)` : "")
       );
       return {
@@ -5121,6 +5219,7 @@ export default defineExtension({
         pushed: true,
         created,
         updated,
+        unchanged,
         skipped,
         team: team.toUpperCase(),
         teamSource: teamSelection.source,

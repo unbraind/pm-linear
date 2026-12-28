@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- A push sends only what changed in pm ([pm-linear-push-changed-fields](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-push-changed-fields.toon))
+
 ### Fixed
 
+- An import asks for no more than Linear accepts ([pm-linear-query-limit](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-query-limit.toon))
 - A push links new issues and leaves the identifier out of titles ([pm-linear-export-round-trip](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-export-round-trip.toon))
 - Issues that Linear canceled are canceled in pm ([pm-linear-canceled-stays-canceled](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-canceled-stays-canceled.toon))
 - A sync leaves ignored Linear fields of existing items alone ([pm-linear-ignore-keeps-values](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ignore-keeps-values.toon))

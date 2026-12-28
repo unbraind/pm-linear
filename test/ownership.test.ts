@@ -8,8 +8,7 @@ import {
   issueSchema,
   completePage,
   exposeFixturePm,
-  validateViewer,
-} from "./support/linear-fixtures.ts";
+  validateViewer, olderIssues } from "./support/linear-fixtures.ts";
 import { testDepth } from "./support/depth.ts";
 /** Ownership previews use real SDK trackers, an observable wire, and no git executable. */
 import assert from "node:assert/strict";
@@ -88,8 +87,10 @@ async function fixture(t: TestContext) {
   const id = created.item.id;
   const server = http.createServer((req, res) => {
     onBody(req, (body) => { void (async () => {
-      const request = JSON.parse(body) as { query: string };
+      const request = JSON.parse(body) as { query: string; variables?: unknown };
       state.requests.push(request.query);
+      const linked = olderIssues(request.variables);
+      if (linked) { res.end(linked); return; }
       await state.onRead?.();
       res.writeHead(state.status, { "Content-Type": "application/json", Connection: "close" });
       const provider = state.issue as ReturnType<typeof issue>;
