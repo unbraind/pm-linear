@@ -95,6 +95,22 @@ test("a parent that somebody chose in pm stays, also when it is the one that Lin
   }
 });
 
+test("a note about an old parent that pm does not let go of holds nothing up", async (t) => {
+  const linear = await rememberingLinear(t, [related("ENG-1"), related("ENG-2", "ENG-1"), related("ENG-3", "ENG-2")]);
+  await linear.sync();
+  const id = itemId(linear, "ENG-2"), said: string[] = [];
+  linear.pm("update", id, "--unset", "parent");
+  // Nobody else may change the item now. Its fields equal those of the issue, so the sync has no reason to.
+  linear.pm("claim", id, "--start", "--author", "somebody-else");
+  linear.pm("config", "project", "set", "governance-ownership-enforcement", "strict");
+  linear.issues[1] = { ...related("ENG-2"), assignee: { name: "somebody-else", email: "somebody-else" } };
+  linear.issues[2] = { ...related("ENG-3", "ENG-2"), title: "Renamed" };
+  t.mock.method(console, "error", (line: string) => { said.push(line); });
+  const result = await linear.sync() as LinearRelationReport & { updated: number; skipped: number };
+  assert.deepEqual([result.updated, result.skipped, told(result)], [1, 0, [0, 0, 0]]);
+  assert.match(said.join("\n"), /Kept the note about the old parent of ENG-2: /);
+});
+
 test("a start with an incomplete list keeps the blockers that Linear did not show", async (t) => {
   const todo = { name: "Todo", type: "unstarted" };
   const linear = await rememberingLinear(t, [{ ...related("ENG-1"), state: todo }, { ...related("ENG-2"), state: todo }, { ...related("ENG-3", undefined, "blocks ENG-1", "blocks ENG-2"), state: todo }]);

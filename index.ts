@@ -3025,8 +3025,7 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
       // The SDK's primary close/cancel transitions release the assignee. Keep
       // that native lifecycle result stable on later field-only replays.
       const assignee = status === registry.close_status || status === registry.canceled_status ? undefined : entry.assignee;
-      const linked = linkedDescription(entry.description, source?.description);
-      const desired = runtime.canonicalDocument({ metadata: { ...(source ?? {}), title, description: relations?.forgets(entry.linearId) ? withLinearParent(linked, undefined) : linked,
+      const desired = runtime.canonicalDocument({ metadata: { ...(source ?? {}), title, description: linkedDescription(entry.description, source?.description),
         status, priority, tags: runtime.parseTags(mapped.tags), deadline, assignee } as ItemMetadata,
         body }, { schema: nativeSchema });
       desiredState = desired;
@@ -3265,8 +3264,6 @@ function isLinked({ id, description }: PmItem): boolean {
 interface RelationStep {
   /** Blockers from Linear that an item lets go of when its status changes, because pm refuses to start a blocked item; `finish` writes those again that Linear still has. */
   release(linearId: string): string[];
-  /** Whether the note about a parent from Linear is out of date: Linear names none any more, and the item has another one or none. */
-  forgets(linearId: string): boolean;
   /** Write the relations of the items that the import wrote or found unchanged. */
   finish(pmRoot: string, results: readonly LinearImportOutcome[]): Promise<LinearRelationReport>;
 }
@@ -3291,10 +3288,6 @@ function relationStep(issues: readonly LinearIssue[], linked: Record<string, PmI
       if (rows.length) released.set(linearId, rows);
       return rows;
     },
-    forgets(linearId) {
-      const { parent, linearParent } = before.get(linearId) ?? {};
-      return Boolean(linearParent && byId.get(linearId)?.parent === null && !fieldIsIgnored(fieldMap, "parent") && (!parent || parent !== before.get(linearParent)?.id));
-    },
     async finish(pmRoot, results) {
       const settled = new Map(results.flatMap(({ id, linearId, action }) => id && linearId && ["created", "updated", "unchanged"].includes(action) ? [[linearId, id]] : []));
       // What the import has let go of is gone until it is written again. An incomplete list does not show all of it, so then all of it returns.
@@ -3317,12 +3310,19 @@ function relationStep(issues: readonly LinearIssue[], linked: Record<string, PmI
       const { changes, leftOut } = planRelations(issues.filter(({ id }) => settled.has(id)), itemOf, (id) => linearIds.get(id), registry, (field) => fieldIsIgnored(fieldMap, field));
       const issueOf = new Map([...settled].map(([linearId, item]) => [item, byId.get(linearId)!]));
       const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
+      /** The description of an item with the note about its parent from Linear. */
+      const noted = (issue: LinearIssue, parent: string | undefined) => withLinearParent(linkedDescription(buildProvenance(issue), linked[issue.id]?.description), parent);
       const { written, refused } = await writeRelations([...changes, ...returning], (item, options) => {
         const issue = issueOf.get(item)!;
         // The parent and the note that it is from Linear are one write, so that neither is there without the other.
-        const description = options.parent || options.unset ? { description: withLinearParent(linkedDescription(buildProvenance(issue), linked[issue.id]?.description), options.parent && issue.parent!.id) } : {};
-        return pm.update(item, { ...options, ...description });
+        return pm.update(item, { ...options, ...(options.parent || options.unset ? { description: noted(issue, options.parent && issue.parent!.id) } : {}) });
       });
+      for (const [item, issue] of issueOf) {
+        // Somebody chose another parent in pm, and Linear names none any more: the item no longer has a parent from Linear.
+        const { parent, linearParent = "" } = before.get(issue.id) ?? {}, old = before.get(linearParent)?.id;
+        if (issue.parent !== null || !old || old === parent || fieldIsIgnored(fieldMap, "parent")) continue;
+        await pm.update(item, { description: noted(issue, undefined) }).catch((error: Error) => console.error(`Kept the note about the old parent of ${issue.identifier}: ${error.message}`));
+      }
       for (const [{ key, other, relation }, reason] of refused) {
         console.error(`Left out the relation "${relation}" of ${key} to ${other}: ${reason}`);
         leftOut.push({ key, other, relation, reason: "refused by pm" });
