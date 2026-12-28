@@ -870,7 +870,8 @@ ${filterBody}
 // Pure + exported for unit testing.
 // ---------------------------------------------------------------------------
 /** The GraphQL request an import sends, exactly: endpoint, method, query text and
- * variables. `--dry-run` prints this object instead of sending it. */
+ * variables. A plain `--dry-run` prints this object and sends nothing; together with
+ * `--forward-only` or `--atomic` the request is sent and only the item writes are simulated. */
 export interface ImportRequestPlan {
   endpoint: string;
   method: "POST";
@@ -3607,8 +3608,9 @@ export async function importLinearForwardOnly(pmRoot: string, team: string, entr
 
 /** Fetch a team's issues from Linear and bring the workspace's items in line with them,
  * in the forward-only mode. The result counts creates and updates and lists the
- * per-issue outcome. `LINEAR_API_KEY` is required only when the caller does not inject
- * `fetchIssues`; issues whose Linear provenance is claimed by two local items are
+ * per-issue outcome. `LINEAR_API_KEY` is required for each request to Linear: the issues,
+ * unless the caller injects `fetchIssues`, and the team's schema, unless it injects both or
+ * `negotiateSchema`; a set `schemaVersion` always needs the schema. Issues whose Linear provenance is claimed by two local items are
  * skipped, as are those outside `--state`/`--cycle` once the limit has been applied. */
 export async function syncLinearIssues(
   options: SyncOptions,
