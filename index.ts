@@ -3310,20 +3310,22 @@ function relationStep(issues: readonly LinearIssue[], linked: Record<string, PmI
       const { changes, leftOut } = planRelations(issues.filter(({ id }) => settled.has(id)), itemOf, (id) => linearIds.get(id), registry, (field) => fieldIsIgnored(fieldMap, field));
       const issueOf = new Map([...settled].map(([linearId, item]) => [item, byId.get(linearId)!]));
       const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
-      /** The description of an item with the note about its parent from Linear. */
-      const noted = (issue: LinearIssue, parent: string | undefined) => withLinearParent(linkedDescription(buildProvenance(issue), linked[issue.id]?.description), parent);
-      const { written, refused } = await writeRelations([...changes, ...returning], (item, options) => {
-        const issue = issueOf.get(item)!;
+      /** The item as it is right before a write, so that a change made during the import stays. */
+      const now = async (item: string) => (await observeEstimateTarget(pmRoot, item)).document!.metadata;
+      /** The description of a linked item, which has one, with the note about its parent from Linear. */
+      const noted = (description: string | undefined, parent: string | undefined) => ({ description: withLinearParent(description!, parent) });
+      const { written, refused } = await writeRelations([...changes, ...returning], async (item, options) => {
         // The parent and the note that it is from Linear are one write, so that neither is there without the other.
-        return pm.update(item, { ...options, ...(options.parent || options.unset ? { description: noted(issue, options.parent && issue.parent!.id) } : {}) });
+        const note = options.parent || options.unset ? noted((await now(item)).description, options.parent && issueOf.get(item)!.parent!.id) : {};
+        return pm.update(item, { ...options, ...note });
       });
       for (const [item, issue] of issueOf) {
         // Somebody chose another parent in pm, and Linear names none any more: the item no longer has a parent from Linear.
-        const { parent, linearParent } = before.get(issue.id) ?? {};
-        if (issue.parent !== null || !linearParent || fieldIsIgnored(fieldMap, "parent")) continue;
+        if (issue.parent !== null || !before.get(issue.id)?.linearParent || fieldIsIgnored(fieldMap, "parent")) continue;
+        const { parent, description } = await now(item), linearParent = parseProvenance(description)?.linear_parent;
         // With an unknown noted parent, the parent of the item can still be that one.
-        if (parent && [undefined, parent].includes(before.get(linearParent)?.id)) continue;
-        await pm.update(item, { description: noted(issue, undefined) }).catch((error: Error) => console.error(`Kept the note about the old parent of ${issue.identifier}: ${error.message}`));
+        if (!linearParent || parent && [undefined, parent].includes(before.get(linearParent)?.id)) continue;
+        await pm.update(item, noted(description, undefined)).catch((error: Error) => console.error(`Kept the note about the old parent of ${issue.identifier}: ${error.message}`));
       }
       for (const [{ key, other, relation }, reason] of refused) {
         console.error(`Left out the relation "${relation}" of ${key} to ${other}: ${reason}`);
