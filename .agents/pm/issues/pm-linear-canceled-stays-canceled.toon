@@ -1,0 +1,27 @@
+id: pm-linear-canceled-stays-canceled
+title: Issues that Linear canceled are canceled in pm
+description: "The import mapped the state types canceled and duplicate to closed, so work that nobody did counted as done in every count and report. pm-github maps the same cases to canceled."
+type: Issue
+status: closed
+priority: 1
+tags[2]: status,sync
+created_at: "2026-12-28T02:15:36.341Z"
+updated_at: "2026-12-28T02:15:49.575Z"
+closed_at: "2026-12-28T02:15:47.594Z"
+completed_at: "2026-12-28T02:15:47.594Z"
+author: claude-orchestrator
+estimated_minutes: 60
+acceptance_criteria: Canceled and duplicate issues become canceled; items that an older import closed follow with the next sync; an export moves a canceled item to Canceled; a status map can bring the old mapping back
+repro_steps: Sync an issue whose Linear state has the type canceled and read its pm status
+resolution: "mapStatus returns canceled for both types, the export knows the Linear state Canceled, and the ownership projection has a new version so that older baselines are not trusted"
+expected_result: A canceled issue does not count as done
+actual_result: An item closed by an older import becomes canceled with the next sync and stays so; the ownership suite passes
+files[2]{path,scope,note}:
+  index.ts,project,mapStatus and the export default
+  test/canceled-issues.test.ts,project,sync and export
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test test/canceled-issues.test.ts,project,claude-orchestrator,"2026-12-28T02:15:45.692Z",local_mutation,fix/canceled-stays-canceled
+docs[1]{path,scope,note}:
+  README.md,project,Status table
+close_reason: Canceled and duplicate issues are canceled in pm
+body: Reported by the agent that wrote the docstrings. pm-linear-canonical-terminal-states mapped these types to closed so that they are not open; this keeps them terminal.

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Issues that Linear canceled are canceled in pm ([pm-linear-canceled-stays-canceled](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-canceled-stays-canceled.toon))
 - A sync leaves ignored Linear fields of existing items alone ([pm-linear-ignore-keeps-values](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-ignore-keeps-values.toon))
 
 ### Other
