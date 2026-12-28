@@ -1,8 +1,9 @@
 /** An export changes in Linear only what somebody changed in pm. */
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import type { LinearIssue } from "../index.ts";
+import { type LinearIssue, buildImportRequestPlan } from "../index.ts";
 import { issue } from "./support/linear-fixtures.ts";
+import { assertAcceptedQuery, queryComplexity } from "./support/query-complexity.ts";
 import { rememberingLinear } from "./support/remembering-linear.ts";
 
 /** An issue whose values the import cannot tell from others: a state of its own, no priority, a label in upper case. */
@@ -52,6 +53,23 @@ test("an item without a known label leaves the labels alone", async (t) => {
   assert.deepEqual([issues[0]!.title, issues[0]!.labels.nodes], ["New", [{ name: "Bug" }]]);
 });
 
+test("labels that Linear did not list completely stay as they are", async (t) => {
+  const { pm, push, items, next, issues } = await synced(t, REVIEWED());
+  pm("update", items()[0]!.id, "--add-tags", "speed");
+  next.moreLabels = true;
+  assert.equal((await push()).unchanged, 1);
+  assert.deepEqual(issues[0]!.labels.nodes, [{ name: "Bug" }]);
+});
+
+test("Linear accepts every query of an import with all filters and of a large push", async (t) => {
+  assert.equal(queryComplexity("{ viewer { createdIssues { nodes { id title createdAt } } } }"), 66, "the example of Linear's documentation");
+  const { query, variables } = buildImportRequestPlan("eng", 1000, { project: "P", assignee: "a@example.com", label: "bug", updatedSince: "P1D", state: "Todo", cycle: "7" });
+  assertAcceptedQuery(query, variables);
+  const { push, sent } = await synced(t, ...Array.from({ length: 65 }, (_, index) => issue(`ENG-${index + 1}`)));
+  const { unchanged, skipped } = await push();
+  assert.deepEqual([unchanged, skipped, sent], [65, 0, []]);
+});
+
 test("an issue of another team gets the state of its own team", async (t) => {
   const other = issue("OPS-1");
   const { pm, push, issues } = await synced(t, other);
@@ -68,8 +86,9 @@ test("an issue that Linear does not show is reported", async (t) => {
   issues.length = 0;
   assert.equal((await push()).skipped, 1);
   next.unreadable = { errors: [{ message: "Entity not found" }] };
-  await assert.rejects(push(), /Linear API error reading the linked issues: Entity not found/);
+  assert.equal((await push()).skipped, 1);
   next.unreadable = { data: {} };
-  await assert.rejects(push(), /reading the linked issues: the answer has no issues/);
+  assert.equal((await push()).skipped, 1);
+  assert.match(said.join("\n"), /could not read the linked issues: Entity not found.*could not read the linked issues: the answer has no issues/s);
   assert.match(said.join("\n"), /Linear does not show the linked issue\. It was deleted, or this key cannot read it\./);
 });

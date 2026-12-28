@@ -272,11 +272,13 @@ interface LinearViewerData {
   viewer?: { id?: string };
 }
 
-// Linear's GraphQL API caps `first` at 250 per page; request at most that and
-// follow pageInfo.endCursor for the rest.
+// Linear's GraphQL API caps `first` at 250 per page, so no answer has more rows.
 const LINEAR_MAX_PAGE_SIZE = 250;
 /** Shared issue-label read bound for import and ownership acquisition. */
 const LINEAR_ISSUE_LABEL_CAP = 128;
+
+/** Issues per request. Linear rejects a query above 10,000 points, and each issue costs about 300 of them, nearly all for its labels. */
+const LINEAR_ISSUES_PER_REQUEST = 30;
 /** Every field consumed by import planning, shared by sync and ownership acquisition. */
 const LINEAR_IMPORT_FIELDS = `
   id identifier title description priority estimate updatedAt
@@ -930,7 +932,7 @@ export interface ImportRequestPlan {
  * without touching the network. Used by --dry-run so the preview is the literal
  * request, and by fetchAllLinearIssues so there is a single source of truth.
  * The team key is uppercased and `first` is clamped to at least 1 and at most
- * Linear's maximum page size. */
+ * the number of issues that Linear accepts in one request. */
 export function buildImportRequestPlan(
   team: string,
   limit: number,
@@ -953,7 +955,7 @@ export function buildImportRequestPlan(
   };
   const variables: Record<string, unknown> = {
     team: team.toUpperCase(),
-    first: Math.min(Math.max(limit, 1), LINEAR_MAX_PAGE_SIZE),
+    first: Math.min(Math.max(limit, 1), LINEAR_ISSUES_PER_REQUEST),
     after,
   };
   if (flags.project) variables.project = project;
@@ -3937,8 +3939,6 @@ export function itemToLinearPayload(
 // Resolve a Linear team key (e.g. "ENG") to its internal id for issueCreate,
 // and fetch its workflow states so the exporter can map pm status -> a real
 // state id when pushing. One round-trip.
-const CURRENT_ISSUES_PAGE = 50;
-
 const TEAM_QUERY = `
 query($key: String!) {
   teams(filter: { key: { eq: $key } }, first: 1) {
@@ -4187,31 +4187,36 @@ interface CurrentIssue {
   state: { name: string; type: string };
   team: { key: string };
   cycle?: { name?: string | null; number?: number | null } | null;
-  labels: { nodes: Array<{ id: string; name: string }> };
+  labels: { nodes: Array<{ id: string; name: string }>; pageInfo?: { hasNextPage: boolean } };
 }
 
 const CURRENT_ISSUES_QUERY = `
 query($ids: [ID!]!) {
-  issues(filter: { id: { in: $ids } }, first: ${CURRENT_ISSUES_PAGE}, includeArchived: true) {
+  issues(filter: { id: { in: $ids } }, first: ${LINEAR_ISSUES_PER_REQUEST}, includeArchived: true) {
     nodes {
       id title description priority estimate dueDate
       state { name type }
       team { key }
       cycle { name number }
-      labels(first: 250) { nodes { id name } }
+      labels(first: ${LINEAR_ISSUE_LABEL_CAP}) { nodes { id name } pageInfo { hasNextPage } }
     }
   }
 }
 `.trim();
 
-/** Read the linked issues of a push, so that each update carries only what differs. An issue that Linear does not return is missing in the map. */
-async function readCurrentIssues(apiKey: string, ids: readonly string[]): Promise<Map<string, CurrentIssue>> {
-  const found = new Map<string, CurrentIssue>();
-  for (let start = 0; start < ids.length; start += CURRENT_ISSUES_PAGE) {
-    const { errors, data } = await linearRequest<{ issues?: { nodes?: CurrentIssue[] } }>(apiKey, CURRENT_ISSUES_QUERY, { ids: ids.slice(start, start + CURRENT_ISSUES_PAGE) });
-    const nodes = data?.issues?.nodes;
-    if (!nodes) throw new CommandError(`Linear API error reading the linked issues: ${errors?.map(({ message }) => message).join("; ") ?? "the answer has no issues"}`);
-    for (const issue of nodes) found.set(issue.id, issue);
+/** Read the linked issues of a push, so that each update carries only what differs. An issue that Linear does not return is missing in the map, and one whose request failed has the error. */
+async function readCurrentIssues(apiKey: string, ids: readonly string[]): Promise<Map<string, CurrentIssue | Error>> {
+  const found = new Map<string, CurrentIssue | Error>();
+  for (let start = 0; start < ids.length; start += LINEAR_ISSUES_PER_REQUEST) {
+    const page = ids.slice(start, start + LINEAR_ISSUES_PER_REQUEST);
+    try {
+      const { errors, data } = await linearRequest<{ issues?: { nodes?: CurrentIssue[] } }>(apiKey, CURRENT_ISSUES_QUERY, { ids: page });
+      const nodes = data?.issues?.nodes;
+      if (!nodes) throw new Error(`Linear could not read the linked issues: ${errors?.map(({ message }) => message).join("; ") ?? "the answer has no issues"}`);
+      for (const issue of nodes) found.set(issue.id, issue);
+    } catch (error) {
+      for (const id of page) found.set(id, error as Error);
+    }
   }
   return found;
 }
@@ -4247,14 +4252,15 @@ function changedInput(payload: LinearCreatePayload, current: CurrentIssue, team:
   const own = current.labels.nodes, tags = payload.labels!;
   const kept = own.filter(({ name }) => tags.some((tag) => sameName(tag, name)));
   const added = resolveLabelIds(tags.filter((tag) => !own.some(({ name }) => sameName(tag, name))), team.labelsByName);
-  // Without one known label the item says nothing about them, for example after an import that ignored them.
-  if (kept.length + added.length > 0) input.labelIds = [...kept.map(({ id }) => id), ...added];
+  // Without one known label the item says nothing about them, for example after an import that ignored them. Of too many labels only some are known.
+  const complete = !current.labels.pageInfo?.hasNextPage;
+  if (complete && kept.length + added.length > 0) input.labelIds = [...kept.map(({ id }) => id), ...added];
   const same = {
     title: input.title === current.title,
-    description: payload.description?.trim() === (current.description ?? "").trim(),
+    description: payload.description?.trimEnd() === (current.description ?? "").trimEnd(),
     stateId: sameName(stateName, current.state.name) || sameName(resolveStatus(current.state.type, current.state.name, statusMap), payload.pmStatus),
-    priority: payload.priority === mapPriority(current.priority),
-    labelIds: kept.length === own.length && added.length === 0,
+    priority: payload.priority === current.priority || payload.priority === mapPriority(current.priority),
+    labelIds: !complete || kept.length === own.length && added.length === 0,
     dueDate: payload.dueDate === current.dueDate,
     estimate: payload.estimate === current.estimate,
   };
@@ -5173,6 +5179,7 @@ export default defineExtension({
           const linkedId = payload.alreadyInLinear && payload.linearId ? payload.linearId : undefined;
           if (linkedId) {
             const current = currentIssues.get(linkedId);
+            if (current instanceof Error) throw current;
             if (!current) throw new Error("Linear does not show the linked issue. It was deleted, or this key cannot read it.");
             const input = changedInput(payload, current, await teamOf(current), stateName, statusMap);
             if (Object.keys(input).length === 0) { unchanged++; continue; }

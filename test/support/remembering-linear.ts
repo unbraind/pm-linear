@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { TestContext } from "node:test";
 import type { LinearIssue } from "../../index.ts";
+import { assertAcceptedQuery } from "./query-complexity.ts";
 import { spawnFixturePm } from "./cli-fixture.ts";
 import { closeServer, defaultSchemaResponse, getPort, issue, issuesPage, listen, makeHarnessGetter, managedWorkspace, onBody, withLinearEnv, workspaceDispatch } from "./linear-fixtures.ts";
 
@@ -21,11 +22,11 @@ interface SeenItem { id: string; title: string; description: string; body?: stri
 /** Start a Linear with the given issues and a tracker beside it. The next create does not answer (`lose`), creates nothing (`refuse`) or runs `during` before its answer; linked issues can be `unreadable`. */
 export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
   const sent: string[] = [];
-  const next: { lose?: boolean; refuse?: boolean; team?: string; unreadable?: object; during?: () => void } = {};
+  const next: { lose?: boolean; refuse?: boolean; team?: string; unreadable?: object; moreLabels?: boolean; during?: () => void } = {};
   /** Answer one request from the kept issues. */
   const answer = (query: string, { id, ids, key, input }: { id: string; ids?: string[]; key: string; input: Record<string, string> & { labelIds?: string[] } }): object | undefined => {
     if (ids && next.unreadable) return next.unreadable;
-    if (ids) return { data: { issues: { nodes: issues.filter((row) => ids.includes(row.id)).map((row) => ({ ...row, team: { key: teamKey(row) }, labels: { nodes: row.labels.nodes.map(({ name }) => ({ id: `${teamKey(row)}-${name.toLowerCase()}`, name })) } })) } } };
+    if (ids) return { data: { issues: { nodes: issues.filter((row) => ids.includes(row.id)).map((row) => ({ ...row, team: { key: teamKey(row) }, labels: { nodes: row.labels.nodes.map(({ name }) => ({ id: `${teamKey(row)}-${name.toLowerCase()}`, name })), pageInfo: { hasNextPage: next.moreLabels ?? false } } })) } } };
     const known = issues.find((row) => row.id === (id ?? input?.id));
     if (input) sent.push(Object.keys(input).filter((field) => input[field] !== undefined).sort().join(" "));
     const { stateId, labelIds, teamId: _team, ...values } = input ?? {};
@@ -47,6 +48,7 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
   };
   const server = http.createServer((req, res) => onBody(req, (raw) => {
     const { query, variables } = JSON.parse(raw) as { query: string; variables: { key: string; id: string; ids?: string[]; input: Record<string, string> } };
+    assertAcceptedQuery(query, variables);
     if (query.includes("query LinearSchema")) return res.end(defaultSchemaResponse(variables.key));
     if (query.includes("issues(") && !variables.ids) return res.end(issuesPage(issues.filter((row) => teamKey(row) === "ENG")));
     const body = answer(query, variables);

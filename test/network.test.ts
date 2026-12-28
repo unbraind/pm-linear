@@ -221,7 +221,7 @@ test("fetchAllLinearIssues follows GraphQL cursor pagination up to the limit", a
 
   assert.equal(pages, 2, "exactly two pages fetched");
   assert.equal(server.received[1]?.variables?.after, "cursor-1");
-  assert.equal(server.received[1]?.variables?.first, 98);
+  assert.deepEqual(server.received.map(({ variables }) => variables?.first), [30, 30], "no request asks for more than Linear accepts");
 });
 
 test("fetchAllLinearIssues stops when a page has no nodes (empty result)", async (t) => {
