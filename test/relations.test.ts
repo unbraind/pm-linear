@@ -85,6 +85,16 @@ test("the note about a parent from Linear survives a sync that does not write th
   assert.deepEqual([told(await linear.sync() as LinearRelationReport), graph(linear)["ENG-2"]], [[0, 1, 0], []]);
 });
 
+test("a parent that somebody chose in pm stays, also when it is the one that Linear had", async (t) => {
+  const linear = await rememberingLinear(t, [related("ENG-1"), related("ENG-2", "ENG-1"), related("ENG-3")]);
+  await linear.sync();
+  linear.issues[1] = related("ENG-2");
+  for (const parent of ["ENG-3", "ENG-1"]) {
+    linear.pm("update", itemId(linear, "ENG-2"), "--parent", itemId(linear, parent));
+    assert.deepEqual([told(await linear.sync() as LinearRelationReport), graph(linear)["ENG-2"]], [[0, 0, 0], [`parent ${parent}`]]);
+  }
+});
+
 test("a start with an incomplete list keeps the blockers that Linear did not show", async (t) => {
   const todo = { name: "Todo", type: "unstarted" };
   const linear = await rememberingLinear(t, [{ ...related("ENG-1"), state: todo }, { ...related("ENG-2"), state: todo }, { ...related("ENG-3", undefined, "blocks ENG-1", "blocks ENG-2"), state: todo }]);

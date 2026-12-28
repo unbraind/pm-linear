@@ -3025,7 +3025,8 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
       // The SDK's primary close/cancel transitions release the assignee. Keep
       // that native lifecycle result stable on later field-only replays.
       const assignee = status === registry.close_status || status === registry.canceled_status ? undefined : entry.assignee;
-      const desired = runtime.canonicalDocument({ metadata: { ...(source ?? {}), title, description: linkedDescription(entry.description, source?.description),
+      const linked = linkedDescription(entry.description, source?.description);
+      const desired = runtime.canonicalDocument({ metadata: { ...(source ?? {}), title, description: relations?.forgets(entry.linearId) ? withLinearParent(linked, undefined) : linked,
         status, priority, tags: runtime.parseTags(mapped.tags), deadline, assignee } as ItemMetadata,
         body }, { schema: nativeSchema });
       desiredState = desired;
@@ -3264,6 +3265,8 @@ function isLinked({ id, description }: PmItem): boolean {
 interface RelationStep {
   /** Blockers from Linear that an item lets go of when its status changes, because pm refuses to start a blocked item; `finish` writes those again that Linear still has. */
   release(linearId: string): string[];
+  /** Whether the note about a parent from Linear is out of date: Linear names none any more, and the item has another one or none. */
+  forgets(linearId: string): boolean;
   /** Write the relations of the items that the import wrote or found unchanged. */
   finish(pmRoot: string, results: readonly LinearImportOutcome[]): Promise<LinearRelationReport>;
 }
@@ -3287,6 +3290,10 @@ function relationStep(issues: readonly LinearIssue[], linked: Record<string, PmI
       const own = before.get(linearId), rows = own && byId.get(linearId)?.inverseRelations && !fieldIsIgnored(fieldMap, "relations") ? linearBlockers(own) : [];
       if (rows.length) released.set(linearId, rows);
       return rows;
+    },
+    forgets(linearId) {
+      const { parent, linearParent } = before.get(linearId) ?? {};
+      return Boolean(linearParent && byId.get(linearId)?.parent === null && !fieldIsIgnored(fieldMap, "parent") && (!parent || parent !== before.get(linearParent)?.id));
     },
     async finish(pmRoot, results) {
       const settled = new Map(results.flatMap(({ id, linearId, action }) => id && linearId && ["created", "updated", "unchanged"].includes(action) ? [[linearId, id]] : []));
