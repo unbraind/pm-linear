@@ -514,6 +514,12 @@ function teamResponse(): string {
   });
 }
 
+/** Answer what a push reads: the team, and after a failed create whether the issue exists, which it does not. */
+function pushRead(query: string | undefined): LinearResponseSpec | undefined {
+  if (query?.includes("teams(")) return { body: teamResponse() };
+  return query?.includes("issue(id:") ? { body: JSON.stringify({ data: { issue: null } }) } : undefined;
+}
+
 /** A successful issueCreate/issueUpdate mutation response. */
 function mutationOk(identifier: string): string {
   return JSON.stringify({
@@ -592,7 +598,8 @@ for (const [title, failure, requests, message] of [
   test(`export --push sends an issueCreate ${requests === 1 ? "only once" : "again"} after ${title}`, { timeout: 60_000 }, async (t) => {
     let creates = 0;
     const server = await startLinearServer(({ query }) => {
-      if (query?.includes("teams(")) return { body: teamResponse() };
+      const read = pushRead(query);
+      if (read) return read;
       return creates++ === 0 ? failure : { body: mutationOk("ENG-NEW") };
     });
     const errors = await pushFreshItem(t, server, { created: requests - 1, skipped: 2 - requests });
@@ -713,11 +720,12 @@ test("export --push resolves a cycle tag to a concrete cycleId on the create inp
 });
 
 test("export --push isolates a per-item mutation failure and continues the batch", async (t) => {
-  let mutations = 0, failedRows = 2;
+  let mutations = 0, failedRows = 2, issues = 0;
   const server = await startLinearServer(({ query }) => {
-    if (query?.includes("teams(")) return { body: teamResponse() };
+    const read = pushRead(query);
+    if (read) return read;
     mutations++;
-    return { body: mutations <= failedRows ? JSON.stringify({ errors: [{ message: "boom" }] }) : mutationOk("ENG-created") };
+    return { body: mutations <= failedRows ? JSON.stringify({ errors: [{ message: "boom" }] }) : mutationOk(`ENG-${++issues}`) };
   });
   const root = managedWorkspace(t, "pm-linear-net-", server);
   for (const title of ["A", "B"]) {
@@ -729,8 +737,9 @@ test("export --push isolates a per-item mutation failure and continues the batch
     for (failedRows of [2, 1, 0]) for (const json of [false, true]) {
       mutations = 0;
       const { result, exitCode } = await harness.runExporter({ exporter: "linear", options: { push: true, team: "ENG" }, pmRoot: root, global: { json } });
-      const receipt = result as { created: number; skipped: number; success: boolean; exit_code: number };
-      assert.equal(receipt.created, 2 - failedRows); assert.equal(receipt.skipped, failedRows);
+      const receipt = result as { created: number; updated: number; skipped: number; success: boolean; exit_code: number };
+      // An item that a round before created is linked and gets an update.
+      assert.equal(receipt.created + receipt.updated, 2 - failedRows); assert.equal(receipt.skipped, failedRows);
       assert.equal(receipt.success, failedRows === 0); assert.equal(receipt.exit_code ?? 0, failedRows ? 1 : 0);
       assert.equal(exitCode ?? 0, failedRows ? 1 : 0, "every renderer preserves failed-row process status");
       assert.equal(mutations, 2, "both items attempted despite earlier failure");
@@ -756,14 +765,14 @@ test("identity export class: duplicate native provenance is retained for reads b
     for (const json of [false, true]) for (const mode of ["read", "plan", "push"]) {
       mutations = 0;
       const output = await harness.runExporter({ exporter: "linear", pmRoot: root, options: { team: "ENG", push: mode === "push", dryRun: mode === "plan" }, global: { json } });
-      const receipt = output.result as { skipped: number; created: number; exported: number; mutations?: unknown[]; exportConflicts: unknown[]; payloads?: Array<{ title: string; action: string }> };
+      const receipt = output.result as { skipped: number; created: number; updated: number; exported: number; mutations?: unknown[]; exportConflicts: unknown[]; payloads?: Array<{ title: string; action: string }> };
       assert.equal(output.exitCode, 1); assert.equal(receipt.skipped, 2); assert.equal(receipt.exportConflicts.length, 2); assert.equal(receipt.exported, 3);
       if (mode === "read" && json) {
         assert.ok(receipt.payloads, "JSON read previews retain every native payload");
         assert.equal(receipt.payloads.length, 3); assert.equal(receipt.payloads.filter((row) => row.action === "conflict").length, 2);
       }
       if (mode === "plan") assert.equal(receipt.mutations?.length, 1, "preview uses the apply path's unambiguous target selection");
-      if (mode === "push") assert.equal(receipt.created, 1);
+      if (mode === "push") assert.deepEqual([receipt.created, receipt.updated], json ? [0, 1] : [1, 0], "the second push updates");
       assert.equal(mutations, mode === "push" ? 1 : 0);
     }
   });
