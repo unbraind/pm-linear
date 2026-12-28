@@ -24,15 +24,16 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
   const sent: string[] = [];
   const next: { lose?: boolean; refuse?: boolean; team?: string; unreadable?: object; moreLabels?: boolean; during?: () => void } = {};
   /** Answer one request from the kept issues. */
-  const answer = (query: string, { id, ids, key, input }: { id: string; ids?: string[]; key: string; input: Record<string, string> & { labelIds?: string[] } }): object | undefined => {
+  const answer = (query: string, { id, ids, key, input }: { id: string; ids?: string[]; key: string; input: Record<string, string> & { labelIds?: string[]; addedLabelIds?: string[] } }): object | undefined => {
     if (ids && next.unreadable) return next.unreadable;
     if (ids) return { data: { issues: { nodes: issues.filter((row) => ids.includes(row.id)).map((row) => ({ ...row, team: { key: teamKey(row) }, labels: { nodes: row.labels.nodes.map(({ name }) => ({ id: `${teamKey(row)}-${name.toLowerCase()}`, name })), pageInfo: { hasNextPage: next.moreLabels ?? false } } })) } } };
     const known = issues.find((row) => row.id === (id ?? input?.id));
     if (input) sent.push(Object.keys(input).filter((field) => input[field] !== undefined).sort().join(" "));
-    const { stateId, labelIds, teamId: _team, ...values } = input ?? {};
+    const { stateId, labelIds, addedLabelIds, teamId: _team, ...values } = input ?? {};
     /** An id is valid in its own team only. */
     const named = (value: string) => { assert.equal(value.split("-")[0], known ? teamKey(known) : "ENG"); return value.slice(value.indexOf("-") + 1); };
-    const fields = { ...values, ...(stateId ? { state: STATES[named(stateId)] } : {}), ...(labelIds ? { labels: { nodes: labelIds.map((label) => ({ name: LABELS.find((name) => name.toLowerCase() === named(label))! })) } } : {}) };
+    const labelled = (label: string) => ({ name: LABELS.find((name) => name.toLowerCase() === named(label))! });
+    const fields = { ...values, ...(stateId ? { state: STATES[named(stateId)] } : {}), ...(labelIds ? { labels: { nodes: labelIds.map(labelled) } } : {}), ...(addedLabelIds ? { labels: { nodes: [...known!.labels.nodes, ...addedLabelIds.map(labelled)] } } : {}) };
     if (query.includes("issueCreate")) {
       if (known) return { errors: [{ message: "Entity Issue with this id already exists" }] };
       next.during?.();

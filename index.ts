@@ -4215,6 +4215,8 @@ async function readCurrentIssues(apiKey: string, ids: readonly string[]): Promis
       if (!nodes) throw new Error(`Linear could not read the linked issues: ${errors?.map(({ message }) => message).join("; ") ?? "the answer has no issues"}`);
       for (const issue of nodes) found.set(issue.id, issue);
     } catch (error) {
+      // A malformed answer stops the push here, before it has written anything.
+      if (error instanceof LinearSourceRefusal) throw error;
       for (const id of page) found.set(id, error as Error);
     }
   }
@@ -4252,15 +4254,19 @@ function changedInput(payload: LinearCreatePayload, current: CurrentIssue, team:
   const own = current.labels.nodes, tags = payload.labels!;
   const kept = own.filter(({ name }) => tags.some((tag) => sameName(tag, name)));
   const added = resolveLabelIds(tags.filter((tag) => !own.some(({ name }) => sameName(tag, name))), team.labelsByName);
-  // Without one known label the item says nothing about them, for example after an import that ignored them. Of too many labels only some are known.
-  const complete = !current.labels.pageInfo?.hasNextPage;
-  if (complete && kept.length + added.length > 0) input.labelIds = [...kept.map(({ id }) => id), ...added];
+  // Without one known label the item says nothing about them, for example after an import that ignored them.
+  if (kept.length + added.length > 0) input.labelIds = [...kept.map(({ id }) => id), ...added];
+  // Of too many labels only some are known, so the push can add one but must not replace the list.
+  if (current.labels.pageInfo?.hasNextPage) {
+    delete input.labelIds;
+    if (added.length > 0) input.addedLabelIds = added;
+  }
   const same = {
     title: input.title === current.title,
     description: payload.description?.trimEnd() === (current.description ?? "").trimEnd(),
     stateId: sameName(stateName, current.state.name) || sameName(resolveStatus(current.state.type, current.state.name, statusMap), payload.pmStatus),
     priority: payload.priority === current.priority || payload.priority === mapPriority(current.priority),
-    labelIds: !complete || kept.length === own.length && added.length === 0,
+    labelIds: kept.length === own.length && added.length === 0,
     dueDate: payload.dueDate === current.dueDate,
     estimate: payload.estimate === current.estimate,
   };

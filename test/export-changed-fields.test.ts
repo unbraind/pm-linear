@@ -53,12 +53,14 @@ test("an item without a known label leaves the labels alone", async (t) => {
   assert.deepEqual([issues[0]!.title, issues[0]!.labels.nodes], ["New", [{ name: "Bug" }]]);
 });
 
-test("labels that Linear did not list completely stay as they are", async (t) => {
-  const { pm, push, items, next, issues } = await synced(t, REVIEWED());
+test("a list of labels that Linear did not show completely is not replaced", async (t) => {
+  const { pm, push, items, next, sent, issues } = await synced(t, REVIEWED());
   pm("update", items()[0]!.id, "--add-tags", "speed");
   next.moreLabels = true;
-  assert.equal((await push()).unchanged, 1);
-  assert.deepEqual(issues[0]!.labels.nodes, [{ name: "Bug" }]);
+  await push();
+  assert.deepEqual([sent, issues[0]!.labels.nodes], [["addedLabelIds"], [{ name: "Bug" }, { name: "Speed" }]]);
+  pm("update", items()[0]!.id, "--tags", "bug");
+  assert.equal((await push()).unchanged, 1, "a removed tag could belong to a label that nobody saw");
 });
 
 test("Linear accepts every query of an import with all filters and of a large push", async (t) => {
@@ -80,7 +82,7 @@ test("an issue of another team gets the state of its own team", async (t) => {
 });
 
 test("an issue that Linear does not show is reported", async (t) => {
-  const { push, issues, next } = await synced(t, issue("ENG-1"));
+  const { pm, push, issues, next } = await synced(t, issue("ENG-1"));
   const said: string[] = [];
   t.mock.method(console, "error", (line: string) => { said.push(line); });
   issues.length = 0;
@@ -89,6 +91,10 @@ test("an issue that Linear does not show is reported", async (t) => {
   assert.equal((await push()).skipped, 1);
   next.unreadable = { data: {} };
   assert.equal((await push()).skipped, 1);
+  pm("create", "task", "Only in pm");
+  next.unreadable = [];
+  await push();
+  assert.equal(issues.length, 0, "a malformed answer stops the push before it writes");
   assert.match(said.join("\n"), /could not read the linked issues: Entity not found.*could not read the linked issues: the answer has no issues/s);
   assert.match(said.join("\n"), /Linear does not show the linked issue\. It was deleted, or this key cannot read it\./);
 });
