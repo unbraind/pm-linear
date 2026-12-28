@@ -392,14 +392,17 @@ function normalizeTeam(raw: string | undefined): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+/** Trim a `--cycle` filter; an empty or whitespace-only value becomes `undefined`, so
+ * the filter clause is left out of the query rather than matching nothing. */
 export function normalizeCycleFilter(raw: string | undefined): string | undefined {
   const trimmed = raw?.trim();
   return trimmed || undefined;
 }
 
-// Resolve the Linear team from --team first, then LINEAR_DEFAULT_TEAM. The
-// source is returned so human + JSON output can explain where the team came
-// from (important for automation/debugging when defaults are injected).
+/** Resolve the Linear team from --team first, then LINEAR_DEFAULT_TEAM. The
+ * source is returned so human + JSON output can explain where the team came
+ * from (important for automation/debugging when defaults are injected). Returns
+ * `undefined` when neither is set. */
 export function resolveTeamSelection(
   options: Record<string, unknown>,
   envDefaultTeam: string | undefined = process.env["LINEAR_DEFAULT_TEAM"]
@@ -416,6 +419,8 @@ export function resolveTeamSelection(
 // Linear: 0=No priority, 1=Urgent, 2=High, 3=Medium, 4=Low
 // pm:     1=Urgent,      2=High,   3=Medium, 4=Low
 // ---------------------------------------------------------------------------
+/** Map a Linear priority to a pm priority. 1–4 coincide; Linear's 0 (No priority)
+ * becomes Medium (3), because pm has no value for "no priority". */
 function mapPriority(linearPriority: number): number {
   switch (linearPriority) {
     case 1:
@@ -438,6 +443,9 @@ function mapPriority(linearPriority: number): number {
 // pm 1..4 maps 1:1 onto Linear 1..4; any other value (undefined/0/out-of-range)
 // becomes Linear 0 ("No priority") so we never push a bogus int. Pure + exported.
 // ---------------------------------------------------------------------------
+/** Reverse of {@link mapPriority}, for export: pm 1–4 map 1:1 onto Linear 1–4,
+ * and any other value (undefined, 0, out of range) becomes 0 ("No priority") so a
+ * bogus int is never pushed. */
 export function mapPriorityToLinear(pmPriority: number | undefined): number {
   if (pmPriority === 1 || pmPriority === 2 || pmPriority === 3 || pmPriority === 4) {
     return pmPriority;
@@ -452,6 +460,9 @@ export function mapPriorityToLinear(pmPriority: number | undefined): number {
 // any ISO-ish value and pass through an already-bare date untouched. Returns
 // undefined for empty/unparseable input. Pure + exported for unit testing.
 // ---------------------------------------------------------------------------
+/** Normalize a pm deadline to Linear's `dueDate` shape (a bare YYYY-MM-DD date) by
+ * taking the date part of an ISO datetime. A value that does not start with a date
+ * yields `undefined`, so no due date is written rather than a wrong one. */
 export function normalizeDueDate(deadline: string | undefined): string | undefined {
   if (!deadline) return undefined;
   const trimmed = deadline.trim();
@@ -463,6 +474,10 @@ export function normalizeDueDate(deadline: string | undefined): string | undefin
 // ---------------------------------------------------------------------------
 // Linear state type → pm status
 // ---------------------------------------------------------------------------
+/** Map a Linear workflow state to a pm status. The state type decides first; only
+ * when it is none of the known types is the state name searched for "in progress",
+ * "blocked", "done" or "canceled". Completed, canceled, cancelled and duplicate
+ * state types all become `closed`; anything unrecognized is `open`. */
 function mapStatus(
   stateType: string,
   stateName: string
@@ -510,6 +525,9 @@ function writeMappingPair(map: Record<string, string>, key: string, value: strin
   Object.defineProperty(map, key, { value, enumerable: true, writable: true, configurable: true });
 }
 
+/** Parse `--status-map` ("Linear State=pm_status,Other State=pm_status") into a map
+ * that keeps the user's spelling of each Linear state name. Keys that differ only
+ * in case collide and the later one wins. */
 export function parseStatusMap(raw: string | undefined): Record<string, string> {
   const map: Record<string, string> = {};
   for (const [key, value] of readMappingPairs(raw)) {
@@ -521,8 +539,9 @@ export function parseStatusMap(raw: string | undefined): Record<string, string> 
   return map;
 }
 
-// Case-insensitive lookup of the pm status mapped to a Linear state name, using
-// a status map whose keys retain their original casing. Pure.
+/** Case-insensitive lookup of the pm status mapped to a Linear state name, using
+ * a status map whose keys retain their original casing. Returns `undefined` when
+ * no key matches, which is what sends the caller to the built-in heuristic. */
 function lookupStatusOverride(
   statusMap: Record<string, string>,
   stateName: string
@@ -534,9 +553,9 @@ function lookupStatusOverride(
   return undefined;
 }
 
-// Resolve a pm status for an issue, preferring an explicit --status-map entry
-// (matched case-insensitively on the Linear state name) over the built-in
-// heuristic. Pure.
+/** Resolve a pm status for an issue, preferring an explicit --status-map entry
+ * (matched case-insensitively on the Linear state name) over the built-in
+ * heuristic. Pure. */
 export function resolveStatus(
   stateType: string,
   stateName: string,
@@ -639,6 +658,10 @@ export interface ProjectMap {
   map: Record<string, string>;
 }
 
+/** Parse `--project-map`. An absent flag disables project tags; a bare flag, `*` or
+ * `true` tags each issue with its verbatim project name; explicit `from=to` pairs
+ * remap project names (compared case-insensitively). A value with no usable pair
+ * still enables verbatim tags. */
 export function parseProjectMap(raw: string | undefined): ProjectMap {
   if (raw === undefined) return { enabled: false, passthrough: false, map: {} };
   const trimmed = raw.trim();
@@ -653,8 +676,9 @@ export function parseProjectMap(raw: string | undefined): ProjectMap {
   return { enabled: true, passthrough: pairs.length === 0, map };
 }
 
-// Resolve the project tag for an issue's project name under a ProjectMap, or
-// undefined when no tag should be applied. Pure + exported for testing.
+/** Resolve the project tag for an issue's project name under a ProjectMap, or
+ * undefined when no tag should be applied. Without an explicit entry every project
+ * is tagged with its own name; a mapped value of `ignore` suppresses the tag. */
 export function resolveProjectTag(
   projectName: string | null | undefined,
   projectMap: ProjectMap
@@ -681,11 +705,14 @@ export function resolveProjectTag(
 // Recognized Linear keys: title, description, priority, status, labels,
 // assignee, identifier, estimate, cycle, customer.
 // ---------------------------------------------------------------------------
+/** Parse `--map linearField=pmField[,...]` into a map of lowercased Linear field
+ * names to lowercased pm field names or the sentinel `ignore`. Pairs without `=` or
+ * with an empty side are dropped. */
 export function parseFieldMap(raw: string | undefined): Record<string, string> {
   return Object.fromEntries(readMappingPairs(raw).map(([key, value]) => [key.toLowerCase(), value.toLowerCase()]));
 }
 
-// True when the Linear field is suppressed via `--map <field>=ignore`. Pure.
+/** True when the Linear field is suppressed via `--map <field>=ignore`. Pure. */
 export function fieldIsIgnored(
   fieldMap: Record<string, string>,
   linearField: string
@@ -693,9 +720,9 @@ export function fieldIsIgnored(
   return ownMappingValue(fieldMap, linearField.toLowerCase()) === "ignore";
 }
 
-// Resolve the pm target field for a given Linear field, honoring an override.
-// Returns the override (unless "ignore"), else the Linear field name itself.
-// Pure + exported for testing.
+/** Resolve the pm target field for a given Linear field, honoring an override.
+ * Returns the override, else the lowercased Linear field name itself; `ignore` also
+ * yields the field name, because suppression is {@link fieldIsIgnored}'s decision. */
 export function resolvePmField(
   fieldMap: Record<string, string>,
   linearField: string
@@ -778,9 +805,10 @@ export interface IssueFilterFlags {
   cycle?: boolean;
 }
 
-// Build the issues query with only the requested filter clauses + variables.
-// Pure + exported so the query-construction logic can be unit tested without
-// touching the network.
+/** Build the issues query with only the requested filter clauses + variables.
+ * Pure + exported so the query-construction logic can be unit tested without
+ * touching the network. `--state` and `--cycle` match substrings of the name,
+ * case-insensitively, and a cycle filter never matches an issue without a cycle. */
 export function buildIssuesQuery(flags: IssueFilterFlags): string {
   const clauses: string[] = ["team: { key: { eq: $team } }"];
   const vars: string[] = ["$team: String!", "$first: Int!", "$after: String"];
@@ -841,6 +869,9 @@ ${filterBody}
 // `apiKeyPresent` only controls whether we annotate the plan; no key is read.
 // Pure + exported for unit testing.
 // ---------------------------------------------------------------------------
+/** The GraphQL request an import sends, exactly: endpoint, method, query text and
+ * variables. A plain `--dry-run` prints this object and sends nothing; together with
+ * `--forward-only` or `--atomic` the request is sent and only the item writes are simulated. */
 export interface ImportRequestPlan {
   endpoint: string;
   method: "POST";
@@ -848,6 +879,11 @@ export interface ImportRequestPlan {
   variables: Record<string, unknown>;
 }
 
+/** Build the exact GraphQL request (query + variables) an import WOULD send,
+ * without touching the network. Used by --dry-run so the preview is the literal
+ * request, and by fetchAllLinearIssues so there is a single source of truth.
+ * The team key is uppercased and `first` is clamped to at least 1 and at most
+ * Linear's maximum page size. */
 export function buildImportRequestPlan(
   team: string,
   limit: number,
@@ -907,6 +943,10 @@ interface FetchFilters {
   cycle?: string;
 }
 
+/** Fetch up to `limit` issues of a team for the given filters, following cursor
+ * pagination until the limit is reached, a page ends pagination, or a page comes
+ * back empty. Each page asks only for the remaining count, so the last page is not
+ * over-fetched. API errors and an unexpected response shape throw. */
 async function fetchAllLinearIssues(
   apiKey: string,
   team: string,
@@ -3125,9 +3165,10 @@ function ambiguousLinearIds(items: PmItem[]): Set<string> {
   return ambiguous;
 }
 
-// Index existing pm items by their stored Linear id (parsed from the provenance
-// marker) so a re-import can UPDATE the matching item instead of creating a
-// duplicate. Items without Linear provenance are ignored. Pure + exported.
+/** Index existing pm items by their stored Linear id (parsed from the provenance
+ * marker) so a re-import can UPDATE the matching item instead of creating a
+ * duplicate. Items without Linear provenance are ignored, and an id claimed by
+ * more than one item is left out rather than guessed. Pure + exported. */
 export function indexItemsByLinearId(
   items: PmItem[]
 ): Record<string, PmItem> {
@@ -3140,9 +3181,11 @@ export function indexItemsByLinearId(
   return index;
 }
 
-// Resolved pm fields for one Linear issue, honoring --status-map and --map.
-// Pure + exported so the full Linear->pm field mapping is unit-testable in both
-// the real-write and dry-run paths (they share this single builder).
+/** Resolved pm fields for one Linear issue, honoring --status-map and --map.
+ * Pure + exported so the full Linear->pm field mapping is unit-testable in both
+ * the real-write and dry-run paths (they share this single builder). A field
+ * mapped to `ignore` gets a neutral value (untitled title, `open` status, Medium
+ * priority, no tags) rather than being left as it is. */
 export interface ItemPlan {
   title: string;
   body: string;
@@ -3157,6 +3200,11 @@ export interface ItemPlan {
   assignee?: string;
 }
 
+/** Build {@link ItemPlan} for one Linear issue, honoring --status-map and --map.
+ * Pure + exported so the full Linear->pm field mapping is unit-testable in both
+ * the real-write and dry-run paths (they share this single builder). A field
+ * mapped to `ignore` gets a neutral value (untitled title, `open` status, Medium
+ * priority, no tags) rather than being left as it is. */
 export function buildItemPlan(
   issue: LinearIssue,
   statusMap: Record<string, string>,
@@ -3245,6 +3293,10 @@ interface ImportDryRunPlan {
   projectMap: ProjectMap;
 }
 
+/** Build the OFFLINE dry-run plan for an import: the literal GraphQL request that
+ * WOULD be sent (no network) plus a count of existing Linear-linked pm items the
+ * import would reconcile against (read-only, local). Pure aside from the local
+ * pm read; exported helper buildImportRequestPlan is the network-shaped piece. */
 async function buildImportDryRunPlan(
   options: SyncOptions,
   pm_root: string
@@ -3326,6 +3378,9 @@ export interface PreparedLinearImport {
   match?: PmItem;
 }
 
+/** Narrow one SDK export to a function, or fail with a usage error that names the
+ * missing export and the SDK version that introduces it, so an outdated install is
+ * reported as an upgrade requirement rather than a TypeError at the first call. */
 function assertSdkFunction<F extends (...args: never[]) => unknown>(
   fn: F | undefined,
   exportName: string,
@@ -3339,6 +3394,9 @@ function assertSdkFunction<F extends (...args: never[]) => unknown>(
   return fn;
 }
 
+/** Load the host's import SDK. A failed import becomes the same usage error a
+ * missing export gets, so an absent or broken SDK install is reported once as an
+ * upgrade instruction. The loader is injectable so tests can supply the module. */
 async function loadImportSdk(
   importSdk: () => Promise<Partial<typeof PublicSdk>> =
     // eslint-disable-next-line no-restricted-syntax -- Load the optional host peer inside the usage-error boundary.
@@ -3548,6 +3606,12 @@ export async function importLinearForwardOnly(pmRoot: string, team: string, entr
     })) };
 }
 
+/** Fetch a team's issues from Linear and bring the workspace's items in line with them,
+ * in the forward-only mode. The result counts creates and updates and lists the
+ * per-issue outcome. `LINEAR_API_KEY` is required for each request to Linear: the issues,
+ * unless the caller injects `fetchIssues`, and the team's schema, unless it injects both or
+ * `negotiateSchema`; a set `schemaVersion` always needs the schema. Issues whose Linear provenance is claimed by two local items are
+ * skipped, as are those outside `--state`/`--cycle` once the limit has been applied. */
 export async function syncLinearIssues(
   options: SyncOptions,
   pm_root: string,
@@ -3709,9 +3773,10 @@ interface LinearCreatePayload {
   linearUrl?: string;
 }
 
-// Pull a single integer estimate out of pm tags shaped `estimate:<n>` (mirrors
-// the importer's Linear-estimate -> tag mapping). Returns the parsed finite int
-// or undefined. Pure + exported for testing. Last well-formed tag wins.
+/** Pull a single integer estimate out of pm tags shaped `estimate:<n>` (mirrors
+ * the importer's Linear-estimate -> tag mapping). Returns the parsed finite int
+ * or undefined. Pure + exported for testing. Last well-formed tag wins; a tag whose
+ * value is not a finite number is ignored rather than ending the search. */
 export function parseEstimateTag(tags: string[]): number | undefined {
   let result: number | undefined;
   for (const t of tags) {
@@ -3723,9 +3788,9 @@ export function parseEstimateTag(tags: string[]): number | undefined {
   return result;
 }
 
-// Pull a cycle NAME out of pm tags shaped `cycle:<name>` (mirrors the importer's
-// Linear-cycle -> tag mapping). Returns the trimmed name or undefined. Pure +
-// exported for testing. Last non-empty tag wins.
+/** Pull a cycle NAME out of pm tags shaped `cycle:<name>` (mirrors the importer's
+ * Linear-cycle -> tag mapping). Returns the trimmed name or undefined. Pure +
+ * exported for testing. Last non-empty tag wins. */
 export function parseCycleTag(tags: string[]): string | undefined {
   let result: string | undefined;
   for (const t of tags) {
@@ -3737,20 +3802,22 @@ export function parseCycleTag(tags: string[]): string | undefined {
   return result;
 }
 
-// True when a tag is one of the namespaced round-trip encodings the exporter
-// promotes to first-class issue fields (estimate/cycle) rather than a Linear
-// label. Pure: keeps those tags from being emitted as labels (Linear would
-// reject them as unknown label names anyway).
+/** True when a tag is one of the namespaced round-trip encodings the exporter
+ * promotes to first-class issue fields (estimate/cycle) rather than a Linear
+ * label. Pure: keeps those tags from being emitted as labels (Linear would
+ * reject them as unknown label names anyway). The check is case-insensitive and
+ * tolerates surrounding whitespace. */
 export function isReservedExportTag(tag: string): boolean {
   const t = tag.trim().toLowerCase();
   return t.startsWith("estimate:") || t.startsWith("cycle:") || readLinearEstimate([t]).contract !== undefined;
 }
 
-// Pure transform: pm item -> Linear issue payload. Items that already carry
-// Linear provenance are flagged (and keep their linear id) so `--push` UPDATES
-// them in place instead of creating a duplicate. priority/labels/dueDate mirror
-// the importer's Linear->pm mapping so an exported item round-trips its
-// priority, tags (as labels), and deadline (as dueDate).
+/** Pure transform: pm item -> Linear issue payload. Items that already carry
+ * Linear provenance are flagged (and keep their linear id) so `--push` UPDATES
+ * them in place instead of creating a duplicate. priority/labels/dueDate mirror
+ * the importer's Linear->pm mapping so an exported item round-trips its
+ * priority, tags (as labels), and deadline (as dueDate). `estimate:` and `cycle:`
+ * tags become issue fields again and are left out of the labels. */
 export function itemToLinearPayload(
   item: PmItem,
   fieldMap: Record<string, string> = {}
@@ -4014,14 +4081,15 @@ export interface ExportMutationPlan {
   targetStateName: string | null;
 }
 
-// Apply the priority/labels/dueDate fields onto an issue input, symmetric with
-// the importer. priority is included whenever it resolves to a concrete Linear
-// int (including 0 = "No priority", which is a valid explicit clear). labels are
-// passed through by NAME in the offline plan as `labelNames` (a placeholder the
-// real push resolves to `labelIds` per team); an empty list is omitted. dueDate
-// is the bare YYYY-MM-DD. Pure helper so the plan + the real push agree. The
-// `labelIds` placeholder string makes the offline dry-run self-documenting about
-// how names become ids at push time without inventing fake ids.
+/** Apply the priority/labels/dueDate fields onto an issue input, symmetric with
+ * the importer. priority is included whenever it resolves to a concrete Linear
+ * int (including 0 = "No priority", which is a valid explicit clear). labels are
+ * passed through by NAME in the offline plan as `labelNames` (a placeholder the
+ * real push resolves to `labelIds` per team); an empty list is omitted. dueDate
+ * is the bare YYYY-MM-DD. Pure helper so the plan + the real push agree. The
+ * `labelIds` placeholder string makes the offline dry-run self-documenting about
+ * how names become ids at push time without inventing fake ids. A `0` estimate is
+ * written like any other number; a missing one leaves the field untouched. */
 function applyExportFields(input: Record<string, unknown>, payload: LinearCreatePayload): void {
   if (typeof payload.priority === "number") input.priority = payload.priority;
   if (payload.labels && payload.labels.length > 0) {
@@ -4043,6 +4111,11 @@ function applyExportFields(input: Record<string, unknown>, payload: LinearCreate
   }
 }
 
+/** Turn an export payload into the Linear issue mutation that creates or updates it.
+ * An item with Linear provenance updates that issue by id; every other item is created
+ * in the team, whose id appears as a placeholder resolved at push time. A pm status
+ * that maps to no Linear state name leaves `stateName` out, so the issue keeps its
+ * current state. */
 export function buildExportMutationPlan(
   payload: LinearCreatePayload,
   invertedStatusMap: Record<string, string>,
