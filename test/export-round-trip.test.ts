@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { itemToLinearPayload } from "../index.ts";
 import { issue } from "./support/linear-fixtures.ts";
 import { rememberingLinear } from "./support/remembering-linear.ts";
@@ -42,12 +42,48 @@ test("an issue whose answer got lost is found and linked", async (t) => {
   assert.match(items()[0]!.description, /linear_url=\S+\/ENG-1$/);
 });
 
-test("an issue that an earlier push could not link is linked by the next one", async (t) => {
-  const { pm, push, issues, items } = await rememberingLinear(t, []);
-  const { id } = pm("create", "task", "Once");
-  issues.push(issue("ENG-1", { id: itemToLinearPayload(pm("get", id, "--full").item).newId! }));
-  assert.deepEqual([(await push()).created, issues.length], [1, 1]);
-  assert.match(items()[0]!.description, /linear_url=\S+\/ENG-1$/);
+/** A tracker whose push created an issue but was interrupted before it saved the link. */
+async function interruptedPush(t: TestContext) {
+  const linear = await rememberingLinear(t, []);
+  const { id } = linear.pm("create", "task", "Once", "--description", "Why") as { id: string };
+  linear.issues.push(issue("ENG-1", { id: itemToLinearPayload(linear.pm("get", id, "--full").item).newId!, title: "Once", description: "Why" }));
+  return { ...linear, id };
+}
+
+test("the next push links the issue of an interrupted one and sends what changed since", async (t) => {
+  const { pm, push, issues, items, id } = await interruptedPush(t);
+  pm("update", id, "--title", "Once more");
+  assert.deepEqual([(await push()).created, issues.length, issues[0]!.title], [1, 1, "Once more"]);
+  assert.match(items()[0]!.description, /linear_url=\S+\/ENG-1\n\nWhy$/);
+});
+
+test("a sync links it as well, instead of importing a copy", async (t) => {
+  const { sync, push, items, id } = await interruptedPush(t);
+  await sync();
+  assert.deepEqual(items().map((item) => [item.id, item.title]), [[id, "[ENG-1] Once"]]);
+  const { created, updated, skipped } = await push();
+  assert.deepEqual([created, updated, skipped], [0, 1, 0]);
+});
+
+test("an issue of an interrupted push is not linked twice or across teams", async (t) => {
+  const { pm, push, next, issues } = await interruptedPush(t);
+  const said: string[] = [];
+  t.mock.method(console, "error", (line: string) => { said.push(line); });
+  next.team = "other";
+  assert.equal((await push()).skipped, 1);
+  pm("create", "task", "Copy", "--description", `[linear] linear_id=${issues[0]!.id} linear_url=${issues[0]!.url}`);
+  assert.deepEqual([(await push()).skipped, issues.length], [1, 1]);
+  assert.match(said.join("\n"), /created ENG-1 for this item in another team\. Push to that team to link it\..*Its issue is linked to \S+ already\. Keep one of the two items\./s);
+});
+
+test("a body that was cleared in pm is cleared in Linear, and indentation stays", async (t) => {
+  const { pm, push, items, issues } = await rememberingLinear(t, []);
+  pm("create", "task", "Code", "--description", "    indented\n\ntext");
+  await push();
+  assert.deepEqual([issues[0]!.description, items()[0]!.description.split("\n").slice(2)], ["    indented\n\ntext", ["    indented", "", "text"]]);
+  pm("update", items()[0]!.id, "--body", "");
+  await push();
+  assert.equal(issues[0]!.description, "");
 });
 
 test("an issue that was not created or could not be linked is reported, and nothing is counted", async (t) => {

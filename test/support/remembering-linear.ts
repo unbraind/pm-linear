@@ -14,7 +14,7 @@ interface SeenItem { id: string; title: string; description: string; body?: stri
 
 /** Start a Linear with the given issues and a tracker beside it. The next create does not answer (`lose`), creates nothing (`refuse`) or runs `during` before its answer. */
 export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
-  const next: { lose?: boolean; refuse?: boolean; during?: () => void } = {};
+  const next: { lose?: boolean; refuse?: boolean; team?: string; during?: () => void } = {};
   /** Answer one request from the kept issues. */
   const answer = (query: string, { id, input }: { id: string; input: Record<string, string> }): object | undefined => {
     const known = issues.find((row) => row.id === (id ?? input?.id));
@@ -28,7 +28,7 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
       return next.lose ? undefined : { data: { issueCreate: { success: true, issue: created } } };
     }
     if (query.includes("issueUpdate")) return { data: { issueUpdate: { success: true, issue: Object.assign(known!, fields) } } };
-    if (query.includes("issue(id:")) return { data: { issue: known ?? null } };
+    if (query.includes("issue(id:")) return { data: { issue: known ? { ...known, team: { id: next.team ?? "team" } } : null } };
     const states = { nodes: Object.entries(STATES).map(([state, { name }]) => ({ id: state, name })) };
     return { data: { teams: { nodes: [{ id: "team", states, labels: { nodes: [] }, cycles: { nodes: [] } }] } } };
   };

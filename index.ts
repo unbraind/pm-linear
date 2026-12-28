@@ -801,7 +801,8 @@ export function parseProvenance(
 
 /** The words of a description besides the link marker. */
 function descriptionText(description: string | undefined): string {
-  return (description ?? "").replace(/\[linear\] linear_id=\S+(?: linear_url=\S*)?\s*/, "").trim();
+  const text = (description ?? "").replace(/\[linear\] linear_id=\S+(?: linear_url=\S*)?(?:[ \t]*\r?\n){0,2}/, "");
+  return text.trim() ? text : "";
 }
 
 /** Put a link marker in front of the words that a description has already. */
@@ -812,13 +813,15 @@ function linkedDescription(marker: string, description: string | undefined): str
 
 /** A title without the identifier that the import puts in front. An older push sent it to Linear, so it can stand there more than once. */
 function titleWithoutIdentifier(title: string, linearUrl: string | undefined): string {
-  const prefix = `[${/\/issue\/([^/\s]+)/.exec(linearUrl ?? "")?.[1]}] `;
+  const identifier = /\/issue\/([^/\s]+)/.exec(linearUrl ?? "")?.[1];
+  if (!identifier) return title;
+  const prefix = `[${identifier}] `;
   let start = 0;
   while (title.startsWith(prefix, start)) start += prefix.length;
   return title.slice(start);
 }
 
-/** The id of the issue that a push creates for an item. It is always the same UUID (version 4 in form), so a second push cannot create a second issue. */
+/** The id of the issue that a push creates for an item. It is always the same UUID (version 4 in form), so a second push cannot create a second issue, and a sync recognizes the item before it is linked. */
 function newIssueId(item: PmItem): string {
   const hex = crypto.createHash("sha256").update(JSON.stringify(["pm-linear/issue/1", item.id, item.created_at])).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -2899,7 +2902,7 @@ async function observeEstimateRevisions(pmRoot: string, items: PmItem[], boundar
   const runtime = await importRuntimeSdk();
   const settings = await runtime.readSettings(pmRoot);
   const revisions = new Map<string, string>();
-  for (const item of items) if (item.id && parseProvenance(item.description)?.linear_id) {
+  for (const item of items) if (item.id) {
     await boundary?.("before_revision", item.id);
     let target: EstimateTarget;
     try { target = await observeEstimateTarget(pmRoot, item.id, boundary); }
@@ -3211,6 +3214,11 @@ function ambiguousLinearIds(items: PmItem[]): Set<string> {
     seen.add(id);
   }
   return ambiguous;
+}
+
+/** Whether an item has the link marker of an issue. */
+function isLinked({ id, description }: PmItem): boolean {
+  return Boolean(id && parseProvenance(description)?.linear_id);
 }
 
 /** Index existing pm items by their stored Linear id (parsed from the provenance
@@ -3646,7 +3654,7 @@ export async function importLinearForwardOnly(pmRoot: string, team: string, entr
   const matches = indexItemsByLinearId(items);
   const ambiguous = ambiguousLinearIds(items);
   const prepared = entries.map((entry) => ({ ...entry, match: entry.match?.id ? entry.match : ownMappingValue(matches, entry.linearId) }));
-  const revisions = await observeEstimateRevisions(pmRoot, items, opts.onBoundary);
+  const revisions = await observeEstimateRevisions(pmRoot, items.filter(isLinked), opts.onBoundary);
   for (const entry of prepared) if (entry.match?.id && (ambiguous.has(entry.linearId) || ownMappingValue(matches, entry.linearId)?.id !== entry.match.id)) revisions.delete(entry.match.id);
   const result = await importEstimateBatch(pmRoot, { team, limit: entries.length }, prepared, 0, revisions, opts.onBoundary, false, opts.atomicAuthor);
   return { ...result, ...linearImportStatus(result), imported: result.created, recovered: false,
@@ -3709,9 +3717,14 @@ export async function syncLinearIssues(
   const existingByLinearId = indexItemsByLinearId(existingItems);
   const ambiguous = ambiguousLinearIds(existingItems);
   const negotiate = dependencies.negotiateSchema ?? (dependencies.fetchIssues && options.schemaVersion === undefined ? undefined : negotiateLinearSchema);
-  const revisions = dependencies.readItems ? new Map<string, string>() : await observeEstimateRevisions(pm_root, existingItems, dependencies.onEstimateBoundary);
+  const revisions = dependencies.readItems ? new Map<string, string>() : await observeEstimateRevisions(pm_root, existingItems.filter(isLinked), dependencies.onEstimateBoundary);
   const schema = await negotiate?.(options, pm_root);
   const issues = await (dependencies.fetchIssues ?? fetchAllLinearIssues)(apiKey ?? "", options.team, options.limit, filters);
+  // An interrupted push can leave an issue whose item has no link yet. The issue's id tells which item it is.
+  const unknown = new Set(issues.filter(({ id }) => !ownMappingValue(existingByLinearId, id)).map(({ id }) => id));
+  const waiting = unknown.size > 0 ? existingItems.filter((item) => !isLinked(item) && unknown.has(newIssueId(item))) : [];
+  for (const item of waiting) existingByLinearId[newIssueId(item)] = item;
+  for (const [id, revision] of await observeEstimateRevisions(pm_root, waiting)) revisions.set(id, revision);
 
   const observedTeams = new Map<string, string>();
   for (const issue of issues) if (issue.team) {
@@ -3897,7 +3910,7 @@ export function itemToLinearPayload(
   const labels = rawTags.filter((tag) => tag.startsWith(ESTIMATE_TAG) && !ownsUnitContract ? true : !isReservedExportTag(tag)).map((tag) => decodeEstimateLabel(tag, provenance?.linear_id));
   const payload: LinearCreatePayload = {
     title: titleWithoutIdentifier(item.title ?? "(untitled)", provenance?.linear_url),
-    description: item.body || descriptionText(item.description),
+    description: item.body || (provenance ? "" : item.description || ""),
     pmId: item.id,
     pmStatus: item.status,
     priority: mapPriorityToLinear(item.priority),
@@ -3941,30 +3954,38 @@ mutation($input: IssueCreateInput!) {
 
 const ISSUE_BY_ID_QUERY = `
 query($id: String!) {
-  issue(id: $id) { id identifier url }
+  issue(id: $id) { id identifier url team { id } }
 }
 `.trim();
 
-/** Create an issue under its own id. An earlier push may have created it without saving the link, or the answer got lost: then the issue is there and is returned. */
-async function createIssue(apiKey: string, input: Record<string, unknown>): Promise<CreatedIssue> {
+/** Send new values for an issue. */
+async function updateIssue(apiKey: string, id: string, input: Record<string, unknown>): Promise<void> {
+  const { errors } = await linearRequest<unknown>(apiKey, ISSUE_UPDATE_MUTATION, { id, input });
+  if (errors?.length) throw new Error(`Linear issueUpdate failed: ${errors.map(({ message }) => message).join("; ")}`);
+}
+
+/** Create an issue under its own id. An earlier push may have created it without saving the link, or the answer got lost: then the issue is there, gets the values of today and is returned. */
+async function createIssue(apiKey: string, { id, teamId, ...values }: Record<string, unknown> & { id: string; teamId: string }): Promise<CreatedIssue> {
   try {
-    const { errors, data } = await linearRequest<{ issueCreate?: { issue?: CreatedIssue } }>(apiKey, ISSUE_CREATE_MUTATION, { input }, false);
+    const { errors, data } = await linearRequest<{ issueCreate?: { issue?: CreatedIssue } }>(apiKey, ISSUE_CREATE_MUTATION, { input: { id, teamId, ...values } }, false);
     if (errors?.length) throw new Error(`Linear issueCreate failed: ${errors.map(({ message }) => message).join("; ")}`);
     if (data?.issueCreate?.issue) return data.issueCreate.issue;
     throw new Error("Linear issueCreate returned no issue.");
   } catch (error) {
-    const existing = await linearRequest<{ issue?: CreatedIssue }>(apiKey, ISSUE_BY_ID_QUERY, { id: input.id }).catch(() => undefined);
-    if (existing?.data?.issue) return existing.data.issue;
-    throw error;
+    const existing = (await linearRequest<{ issue?: CreatedIssue & { team?: { id: string } } }>(apiKey, ISSUE_BY_ID_QUERY, { id }).catch(() => undefined))?.data?.issue;
+    if (!existing) throw error;
+    if (existing.team && existing.team.id !== teamId) throw new Error(`An earlier push created ${existing.identifier} for this item in another team. Push to that team to link it.`);
+    await updateIssue(apiKey, id, values);
+    return existing;
   }
 }
 
-/** Save the link to a new issue in its item. The item's own words stay behind the marker. */
-async function linkItem(pmRoot: string, id: string, issue: CreatedIssue): Promise<void> {
+/** Save the link to a new issue in its item. The item's own words stay behind the marker. The body becomes what Linear shows, as after a sync, because an empty body of a linked item means that Linear's text was cleared. */
+async function linkItem(pmRoot: string, id: string, issue: CreatedIssue, sent: string): Promise<void> {
   const runtime = await importRuntimeSdk();
   const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
   const { item } = await pm.get(id);
-  await pm.update(id, { description: linkedDescription(buildProvenance(issue), item.description) });
+  await pm.update(id, { description: linkedDescription(buildProvenance(issue), item.description), ...(sent ? { body: sent } : {}) });
 }
 
 const ISSUE_UPDATE_MUTATION = `
@@ -5054,7 +5075,6 @@ export default defineExtension({
 
           const linkedId = payload.alreadyInLinear && payload.linearId ? payload.linearId : undefined;
           const input: Record<string, unknown> = {
-            ...(linkedId ? {} : { id: payload.newId, teamId: teamCtx.teamId }),
             title: payload.title,
             description: payload.description,
           };
@@ -5064,11 +5084,12 @@ export default defineExtension({
           if (payload.dueDate) input.dueDate = payload.dueDate;
           applyPushDynamicFields(input, payload, teamCtx.cyclesByName);
           if (linkedId) {
-            const { errors } = await linearRequest<unknown>(apiKey, ISSUE_UPDATE_MUTATION, { id: linkedId, input });
-            if (errors?.length) throw new Error(`Linear issueUpdate failed: ${errors.map((e) => e.message).join("; ")}`);
+            await updateIssue(apiKey, linkedId, input);
           } else {
-            const issue = await createIssue(apiKey, input);
-            await linkItem(ctx.pm_root, payload.pmId!, issue).catch((error: unknown) => {
+            const owner = payloads.find(({ linearId }) => linearId === payload.newId);
+            if (owner) throw new Error(`Its issue is linked to ${owner.pmId} already. Keep one of the two items.`);
+            const issue = await createIssue(apiKey, { ...input, id: payload.newId!, teamId: teamCtx.teamId });
+            await linkItem(ctx.pm_root, payload.pmId!, issue, payload.description).catch((error: unknown) => {
               throw new Error(`Created ${issue.identifier}, but the item could not be linked to it: ${(error as Error).message} Push again to link it.`);
             });
           }
