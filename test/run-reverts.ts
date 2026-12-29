@@ -9,7 +9,8 @@ assert.ok(scripts.length > 0, "No revert scripts found");
 
 for (const script of scripts) {
   console.log(script);
-  const result = spawnSync(process.execPath, [join(import.meta.dirname, script)], { stdio: "inherit", timeout: 30 * 60 * 1000 });
+  // Each proof owns its test timeouts and workspace cleanup.
+  const result = spawnSync(process.execPath, [join(import.meta.dirname, script)], { stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     console.error(`${script} failed (${result.signal ?? result.status})`);
