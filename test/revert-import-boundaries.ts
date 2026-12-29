@@ -18,7 +18,7 @@ await withRevertWorkspace("linear-boundary-reverts-", ["test/import-boundaries.t
     { name: "CLI route all routes omits host exit_code", pattern: "identity class: generated", before: '...linearImportStatus(result),\n', after: '' },
     { name: "SDK atomic request silently accepts forward-only writes", pattern: "atomic class", before: 'assertLinearImportMode(options.atomic, options.forwardOnly);', after: '' },
     { name: "atomic-named entrypoint silently accepts forward-only writes", pattern: "atomic class", before: 'assertLinearImportMode(true, opts.forwardOnly);', after: '' },
-    { name: "export submits non-unique provider targets", pattern: "identity export class", file: "network.test.ts", before: 'const applicablePayloads = payloads.filter((payload) => !payload.linearId || !ambiguous.has(payload.linearId));', after: 'const applicablePayloads = payloads;' },
+    { name: "export submits non-unique provider targets", pattern: "identity export class", file: "network.test.ts", before: 'const applicablePayloads = payloads.filter((payload) => !conflicts(payload));', after: 'const applicablePayloads = payloads;' },
     { name: "export failures omit nonzero host status", pattern: "export --push isolates", file: "network.test.ts", before: '...(skipped > 0 ? { exit_code: EXIT_CODE.GENERIC_FAILURE } : {}),', after: '' },
   ];
   const variables = revertEnvironment(scratch, { PATH: [join(source, "node_modules/.bin"), process.env.PATH ?? ""].join(delimiter), TMPDIR: tmpdir() });
@@ -34,8 +34,8 @@ await withRevertWorkspace("linear-boundary-reverts-", ["test/import-boundaries.t
   }
   await writeFile(join(scratch, "index.ts"), original);
   const fixed = runRevertTests(scratch, variables, ["test/import-boundaries.test.ts", "test/network.test.ts", "test/prepared-provenance.test.ts"], "class:|export --push isolates|identity export class");
-  assertFixed(fixed, 8);
+  assertFixed(fixed, 9);
   const reviewedCheckoutMutated = checkoutUnchanged();
-  const report = { sourceSha256: createHash("sha256").update(original).digest("hex"), reverted: results, fixed: { passed: 8, failed: 0 }, reviewedCheckoutMutated };
+  const report = { sourceSha256: createHash("sha256").update(original).digest("hex"), reverted: results, fixed: { passed: 9, failed: 0 }, reviewedCheckoutMutated };
   await writeRevertReport(report);
 });
