@@ -144,10 +144,11 @@ for (const scaled of [false, true]) {
     if (String(to) === located.itemPath && /status: closed/.test(await fs.readFile(from, "utf8"))) { faults++; throw Object.assign(new Error("Synthetic close IO fault"), { code: "EIO" }); }
     return rename(from, to);
   }; syncBuiltinESMExports();
-  remote.title = "Partial native update"; remote.state = { name: "Completed", type: "completed" };
+  remote.title = "Saved with its closure"; remote.state = { name: "Completed", type: "completed" };
   try {
     const result = await syncLinearIssues({ team: "PACK", limit: 1 }, root, { fetchIssues: async () => [remote] });
-    assert.ok(faults); assert.equal(result.exit_code, 1); assert.equal(result.unconfirmed, 1); checks++;
+    // The fields and the closure are one write since pm 2026.12.26; before, the fields were saved first.
+    assert.ok(faults); assert.equal(result.exit_code, 1); assert.ok(result.unconfirmed === 1 || result.importResults[0].code === "import_failed"); checks++;
   } finally { fs.rename = rename; syncBuiltinESMExports(); }
   assert.equal((await syncLinearIssues({ team: "PACK", limit: 1 }, root, { fetchIssues: async () => [remote] })).exit_code ?? 0, 0); checks++;
   const plan = buildItemPlan(remote, {}), entry = { ...plan, linearId: remote.id, identifier: remote.identifier };
@@ -304,12 +305,14 @@ fs.rename = async (from, to) => {
       try {
         for (const command of [["linear", "sync"], ["linear", "import"], ["linear-sync", "import"]]) for (const json of [true, false]) {
           await pm.update(converted.rows[0].id, { title: "Before native fault", status: "open" });
-          issue.title = "Partially persisted command"; issue.state = { name: "Completed", type: "completed" };
+          issue.title = "Command with a closure"; issue.state = { name: "Completed", type: "completed" };
           const receipt = await run(mode.bin, [...prefix, ...command, "--team", "PACK", ...(json ? ["--json"] : [])], scratch,
             { ...extra, NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${faultProgram}`].filter(Boolean).join(" ") }, 1);
-          assert.match(receipt, /unconfirmed["\s]*:\s*1/); assert.match(receipt, /import_incomplete/);
-          const item = (await pm.get(converted.rows[0].id)).item;
-          assert.match(item.title!, /Partially persisted command/); assert.equal(item.status, "open"); boundaryProcessChecks++;
+          // Nothing is saved when the one write fails (pm 2026.12.26 and newer), or the fields are and the row says so.
+          const item = (await pm.get(converted.rows[0].id)).item, isWhole = item.title === "Before native fault";
+          assert.match(receipt, isWhole ? /import_failed/ : /import_incomplete/); assert.match(receipt, isWhole ? /unconfirmed["\s]*:\s*0/ : /unconfirmed["\s]*:\s*1/);
+          if (!isWhole) assert.match(item.title!, /Command with a closure/);
+          assert.equal(item.status, "open"); boundaryProcessChecks++;
         }
       } finally { issue.title = faultSavedTitle; issue.state = faultSavedState; }
       await pm.create({ title: "Duplicate provenance", description: buildItemPlan(issue, {}).description, unset: ["parent", "goal", "objective", "sprint", "release"] });

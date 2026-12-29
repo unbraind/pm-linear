@@ -149,8 +149,7 @@ test("outcome class: failed, conflicted and partially saved rows exit nonzero on
     try { const receipt = await run(); assert.equal(receipt.exit_code, 1); assert.equal(receipt.success, false); assert.equal(receipt.importResults?.[0].code, "import_conflict"); }
     finally { await release(); }
     const located = await locateItem(root, id); assert.ok(located);
-    // Fault only the live item's atomic rename. The real SDK writes fields and
-    // history first; its second save (close) fails. Preview copies are unaffected.
+    // Fault only the live item's atomic rename. Preview copies are unaffected.
     const rename = fs.rename; let faults = 0; let faultMode = "before";
     const restoreRename = installRenameFault(async (from, to) => {
       if (String(to) === located.itemPath && (faultMode === "before" || /status: closed/.test(await fs.readFile(from, "utf8")))) {
@@ -163,13 +162,13 @@ test("outcome class: failed, conflicted and partially saved rows exit nonzero on
     try {
       const failed = await run(); assert.equal(failed.exit_code, 1); assert.equal(failed.importResults?.[0].code, "import_failed");
       assert.equal(failed.unconfirmed, 0); assert.equal((await pm.get(id)).item.title, `[${issue.identifier}] Original`);
-      faultMode = "partial"; faults = 0;
-      issue.title = "Partially saved"; issue.state = { name: "Done", type: "completed" };
-      const receipt = await run(); assert.ok(faults > 0, "fault must occur after real pre-update persistence");
-      assert.equal(receipt.exit_code, 1); assert.equal(receipt.success, false); assert.equal(receipt.unconfirmed, 1);
-      assert.equal(receipt.importResults?.[0].action, "unconfirmed"); assert.equal(receipt.importResults?.[0].code, "import_incomplete");
-      const item = (await pm.get(id)).item; assert.equal(item.title, `[${issue.identifier}] Partially saved`); assert.equal(item.status, "open");
-      assert.ok((await readHistoryEntries(getHistoryPath(root, id), id)).some((row) => row.op === "update"), "partial audit retained");
+      faultMode = "closing"; faults = 0;
+      issue.title = "Saved with its closure"; issue.state = { name: "Done", type: "completed" };
+      // pm saves the fields and the closure in one write, so a closure that fails leaves the item as it was.
+      const receipt = await run(); assert.ok(faults > 0, "the closing write must fail");
+      assert.equal(receipt.exit_code, 1); assert.equal(receipt.success, false); assert.equal(receipt.unconfirmed, 0);
+      assert.equal(receipt.importResults?.[0].code, "import_failed");
+      const item = (await pm.get(id)).item; assert.equal(item.title, `[${issue.identifier}] Original`); assert.equal(item.status, "open");
       faultMode = "after";
       const reconciled = await run(); assert.equal(reconciled.exit_code ?? 0, 0); assert.equal(reconciled.unconfirmed, 0);
       assert.equal(reconciled.importResults?.[0].code, "import_reconciled"); assert.equal("imported" in reconciled ? reconciled.imported : reconciled.synced, 0);
@@ -186,6 +185,27 @@ test("outcome class: failed, conflicted and partially saved rows exit nonzero on
   }
 });
 
+
+test("outcome class: an item that changed although the call failed is reported as unconfirmed", async (t) => {
+  const { root } = await fixture(t);
+  const issue = provider("half-saved");
+  const sync = () => syncLinearIssues({ team: "ENG", limit: 1 }, root, { fetchIssues: async () => [issue] });
+  const id = (await sync()).importResults![0].id!;
+  const located = await locateItem(root, id); assert.ok(located);
+  const before = await fs.readFile(located.itemPath, "utf8");
+  issue.title = "Requested";
+  // Something else than the requested state reaches the file before the call fails.
+  const restoreRename = installRenameFault(async (from, to) => {
+    if (String(to) !== located.itemPath) return fs.copyFile(from, to).then(() => fs.rm(from));
+    await fs.writeFile(to, before.replace("Original", "Half saved"));
+    throw Object.assign(new Error("Injected native IO failure"), { code: "EIO" });
+  });
+  try {
+    const receipt = await sync();
+    assert.equal(receipt.exit_code, 1); assert.equal(receipt.unconfirmed, 1);
+    assert.equal(receipt.importResults?.[0].action, "unconfirmed"); assert.equal(receipt.importResults?.[0].code, "import_incomplete");
+  } finally { restoreRename(); }
+});
 
 test("outcome observer class: applied writes retain their receipts but observer failures still report nonzero status", async (t) => {
   const { root, pm } = await fixture(t);

@@ -1,7 +1,7 @@
 /** Disposable source copies and common behavioral-reversion receipts. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { checkoutState } from "../checkout-state.ts";
@@ -23,7 +23,9 @@ export async function withRevertWorkspace(
   };
   try {
     await writeFile(join(scratch, "package.json"), '{"type":"module"}\n');
-    for (const file of [...files, "test/support"]) {
+    // The modules of the package lie beside its entry; a proof writes the changed ones over these copies.
+    const modules = (await readdir(source)).filter((file) => file.endsWith(".ts"));
+    for (const file of [...modules, ...files, "test/support"]) {
       await mkdir(dirname(join(scratch, file)), { recursive: true });
       await cp(join(source, file), join(scratch, file), { recursive: true });
     }

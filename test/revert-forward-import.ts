@@ -6,8 +6,7 @@ import { replaceOccurrence, runRevertTests, assertReverted, revertedReceipt, wit
 await withRevertWorkspace("linear-forward-revert-", ["test/forward-import.test.ts", "test/native-reference.ts", "test/estimate-units.test.ts"], async (source, scratch, checkoutUnchanged) => {
   const original = await readFile(join(source, "index.ts"), "utf8");
   const mutants = [
-    { name: "unchanged status is resubmitted, including repeated close", file: "forward-import.test.ts", pattern: "forward-only title", failure: "2",
-      before: 'if (unset.length) values.unset = unset;', after: 'if (unset.length) values.unset = unset; if (observed) values.status = status;' },
+    // A status that is sent again needs no proof here: pm itself writes no second close for it (measured from 2026.11.17 on).
     { name: "later item failure rolls back earlier completed writes", file: "forward-import.test.ts", pattern: "forward-only title", failure: "closed",
       before: '// Never rewrite an earlier success or a peer\'s state to compensate for a later error.',
       after: 'for (const target of targets) if (results.some((row) => row.id === target.id && row.action === "updated") && target.before?.version) await pm.restore(target.id, String(target.before.version));' },

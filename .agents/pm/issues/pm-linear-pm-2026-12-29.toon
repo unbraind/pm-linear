@@ -1,0 +1,27 @@
+id: pm-linear-pm-2026-12-29
+title: Work with pm 2026.12.29
+description: pm saves changed fields and a closure in one write since 2026.12.26. A closure that fails leaves the item as it was. The test for failed rows expected the fields to be saved already.
+type: Issue
+status: closed
+priority: 2
+tags: []
+created_at: "2026-12-29T11:58:13.718Z"
+updated_at: "2026-12-29T11:58:25.059Z"
+closed_at: "2026-12-29T11:58:23.633Z"
+completed_at: "2026-12-29T11:58:23.633Z"
+author: claude-orchestrator
+estimated_minutes: 30
+acceptance_criteria: "All tests and gates pass with pm, pm-ops and pm-changelog 2026.12.29"
+repro_steps: npm test with pm 2026.12.29
+resolution: The test expects an unchanged item after a failed closure. The report of an item that changed although the call failed has a test of its own. The merge-driver test keeps Git on the PATH.
+expected_result: No failure
+actual_result: The tests for the outcome of rows pass; CI runs everything.
+files[3]{path,scope}:
+  package.json,project
+  test/import-boundaries.test.ts,project
+  test/prepare-merge-driver.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/import-boundaries.test.ts,project,claude-orchestrator,"2026-12-29T11:58:20.511Z",local_mutation,fix/pm-2026-12-29
+  npm run build && node --test test/prepare-merge-driver.test.ts,project,claude-orchestrator,"2026-12-29T11:58:22.199Z",local_mutation,fix/pm-2026-12-29
+close_reason: "Work with pm 2026.12.29: repaired"
+body: ""

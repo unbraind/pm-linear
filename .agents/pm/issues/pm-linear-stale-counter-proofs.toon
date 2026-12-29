@@ -1,0 +1,12 @@
+id: pm-linear-stale-counter-proofs
+title: Counter-proofs that are not part of CI are out of date
+description: "The scripts test/revert-*.ts are started by hand. Since relations.ts exists they stopped at a missing module; the shared helper copies every module now. In revert-forward-import.ts the change 'native preview includes installed runtime code pointers as tracker data' no longer breaks a test: find out whether pm covers it itself, as it does for a repeated close, and then remove or renew the proof."
+type: Issue
+status: open
+priority: 3
+tags: []
+created_at: "2026-12-29T13:13:32.333Z"
+updated_at: "2026-12-29T13:13:32.333Z"
+author: claude-orchestrator
+acceptance_criteria: "Every script test/revert-*.ts ends with 0, and something notices when one stops working"
+body: ""
