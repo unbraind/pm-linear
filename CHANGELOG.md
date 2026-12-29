@@ -6,6 +6,14 @@
 
 - Import parents, blockers and related issues from Linear ([pm-linear-import-relations](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/features/pm-linear-import-relations.toon))
 
+### Fixed
+
+- pm linear sync refuses the documented --project-map without a value ([pm-linear-bare-project-map](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-bare-project-map.toon))
+
+### Dependencies
+
+- Bump the pm-toolchain group with 3 updates ([#323](https://github.com/unbraind/pm-linear/pull/323))
+
 ## 2026.12.28 - 2026-12-28
 
 ### Added
