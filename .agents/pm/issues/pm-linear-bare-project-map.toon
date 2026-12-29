@@ -6,7 +6,7 @@ status: closed
 priority: 1
 tags: []
 created_at: "2026-12-29T04:31:53.329Z"
-updated_at: "2026-12-29T04:32:46.859Z"
+updated_at: "2026-12-29T04:52:31.614Z"
 closed_at: "2026-12-29T04:32:45.972Z"
 completed_at: "2026-12-29T04:32:45.972Z"
 author: claude-orchestrator
@@ -20,6 +20,6 @@ files[2]{path,scope}:
   index.ts,project
   test/bare-options.test.ts,project
 tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
-  node --test test/bare-options.test.ts,project,claude-orchestrator,"2026-12-29T04:31:57.850Z",local_mutation,fix/bare-project-map
+  npm run build && node --test test/bare-options.test.ts,project,claude-orchestrator,"2026-12-29T04:52:31.574Z",local_mutation,fix/bare-project-map
 close_reason: Both commands take --project-map without a value
 body: ""

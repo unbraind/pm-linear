@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { PmClient } from "@unbrained/pm-cli/sdk";
+import { cliFixtureEnv } from "./support/cli-fixture.ts";
 
 const packageDir = resolve(import.meta.dirname, "..");
 const modules = join(packageDir, "node_modules");
@@ -20,7 +21,7 @@ test("--project-map takes no value or a map, in both commands", async (t) => {
   await symlink(modules, join(extension, "node_modules"), "junction");
   /** The plan of a dry run, which sends nothing. */
   const plan = (command: string, ...args: string[]) => {
-    const { status, stdout, stderr } = spawnSync(process.execPath, [join(modules, "@unbrained/pm-cli/dist/cli.js"), "--pm-path", pmRoot, "linear", command, "--team", "ENG", "--dry-run", "--json", ...args], { cwd: root, encoding: "utf8" });
+    const { status, stdout, stderr } = spawnSync(process.execPath, [join(modules, "@unbrained/pm-cli/dist/cli.js"), "--pm-path", pmRoot, "linear", command, "--team", "ENG", "--dry-run", "--json", ...args], { cwd: root, encoding: "utf8", env: cliFixtureEnv({ HOME: root, PATH: process.env.PATH }) });
     assert.equal(status, 0, stderr);
     return (JSON.parse(stdout) as { projectMap: { enabled: boolean; passthrough: boolean } }).projectMap;
   };
