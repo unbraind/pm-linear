@@ -52,13 +52,21 @@ export function runRevertTests(cwd: string, env: NodeJS.ProcessEnv, files: strin
   return spawnSync(process.execPath, [...args, ...files], { cwd, env, encoding: "utf8", timeout });
 }
 
+/** Find one literal anchor on LF or CRLF checkouts, including overlapping matches. */
+export function assertUniqueAnchor(source: string, anchor: string, label: string): { offset: number; length: number } {
+  const pattern = anchor.split(/\r?\n/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\r?\\n");
+  const matches = source.matchAll(new RegExp(`(?=(${pattern}))`, "g"));
+  const first = matches.next().value;
+  const count = first === undefined ? "none" : matches.next().done ? "one" : "multiple";
+  assert.ok(anchor.length > 0 && first?.index !== undefined && count === "one", `${label}: expected exactly one anchor, found ${count}: ${anchor}`);
+  return { offset: first.index, length: first[1].length };
+}
+
 /** Replace exactly one intended occurrence so a drifted mutation fails loudly. */
 export function replaceOccurrence(original: string, before: string, after: string, name: string): string {
-  const offset = original.indexOf(before);
-  const count = offset === -1 ? "none" : offset === original.lastIndexOf(before) ? "one" : "multiple";
-  assert.ok(before.length > 0 && count === "one", `${name}: expected exactly one anchor, found ${count}: ${before}`);
+  const { offset, length } = assertUniqueAnchor(original, before, name);
   assert.notEqual(before, after, `${name}: mutation must change the source`);
-  return original.slice(0, offset) + after + original.slice(offset + before.length);
+  return original.slice(0, offset) + after + original.slice(offset + length);
 }
 
 /** Check that a mutation ran and failed for the expected behavioral reason. */
@@ -124,4 +132,39 @@ export function proveBehavioralFailure(
   const run = runRevertTests(scratch, variables, files, mutant.pattern);
   assertReverted(run, mutant.name, /AssertionError/);
   return revertedReceipt(mutant.name);
+}
+
+/** Test each file mutation in isolation and restore that file before the next case. */
+export async function proveFileReverts(
+  scratch: string,
+  variables: NodeJS.ProcessEnv,
+  mutants: readonly (SourceRevert & { source: string; pattern: string; testFiles: string[] })[],
+) {
+  const results = [];
+  for (const mutant of mutants) {
+    const path = join(scratch, mutant.source);
+    const original = await readFile(path, "utf8");
+    try {
+      await writeFile(path, replaceOccurrence(original, mutant.before, mutant.after, mutant.name));
+      results.push(proveBehavioralFailure(scratch, variables, mutant.testFiles, mutant));
+    } finally {
+      await writeFile(path, original);
+    }
+  }
+  return results;
+}
+
+/** Confirm the restored tests passed before writing a standard proof receipt. */
+export async function reportRestored(
+  cwd: string,
+  variables: NodeJS.ProcessEnv,
+  restored: { files: string[]; pattern: string },
+  count: number,
+  reverted: readonly object[],
+  checkoutUnchanged: () => boolean,
+): Promise<void> {
+  const fixed = runRevertTests(cwd, variables, restored.files, restored.pattern);
+  assertFixed(fixed, count);
+  const reviewedCheckoutMutated = checkoutUnchanged();
+  await writeRevertReport({ reverted, fixed: { passed: count, failed: 0 }, reviewedCheckoutMutated });
 }
