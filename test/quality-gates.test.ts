@@ -31,11 +31,12 @@ function fixture(t: TestContext, script: string) {
   return { root, run };
 }
 
-test("release check runs lint then duplication after typecheck and before build", () => {
+test("release check starts with the tracker health of CI, then runs lint and duplication after typecheck and before build", () => {
   assert.equal(packageJson.scripts.lint, "node scripts/lint.ts");
   assert.equal(packageJson.scripts.duplication, "node scripts/duplication-gate.ts");
   const steps = packageJson.scripts["release:check"].split(" && ");
-  assert.deepEqual(steps.slice(0, 4), ["typecheck", "lint", "duplication", "build"].map((step) => `npm run ${step}`));
+  assert.equal(steps[0], "pm health --strict-exit --require-merge-drivers");
+  assert.deepEqual(steps.slice(1, 5), ["typecheck", "lint", "duplication", "build"].map((step) => `npm run ${step}`));
   assert.deepEqual(packageJson.duplicationGate, { threshold: 0, minTokens: 50 });
 });
 

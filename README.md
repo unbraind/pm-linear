@@ -65,10 +65,10 @@ Add this to your shell profile (`~/.zshrc`, `~/.bashrc`, etc.) to persist it.
 ### 3. Install the extension
 
 ```bash
-pm install npm:pm-linear --global
+pm package install npm:pm-linear --global
 ```
 
-> The `npm:` prefix is required. A bare `pm install pm-linear` resolves only a local
+> The `npm:` prefix is required. A bare `pm package install pm-linear` resolves only a local
 > directory or a bundled alias, never the registry, and a
 > `github.com/unbraind/pm-linear` source cannot work either — pm copies a GitHub
 > source as-is without building it, and this repository does not commit `dist/`.
@@ -76,7 +76,7 @@ pm install npm:pm-linear --global
 Or install per-project:
 
 ```bash
-pm install npm:pm-linear --project
+pm package install npm:pm-linear --project
 ```
 
 ---

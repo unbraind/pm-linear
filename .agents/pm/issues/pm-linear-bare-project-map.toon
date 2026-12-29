@@ -1,0 +1,25 @@
+id: pm-linear-bare-project-map
+title: pm linear sync refuses the documented --project-map without a value
+description: "The help and the README show --project-map without a value: it tags each item with the name of its Linear project. pm refused it with 'argument missing', because the package registered the option with a required value. The tests called the command directly and did not see it."
+type: Issue
+status: closed
+priority: 1
+tags: []
+created_at: "2026-12-29T04:31:53.329Z"
+updated_at: "2026-12-29T04:52:31.614Z"
+closed_at: "2026-12-29T04:32:45.972Z"
+completed_at: "2026-12-29T04:32:45.972Z"
+author: claude-orchestrator
+estimated_minutes: 45
+acceptance_criteria: "Both commands take the option without a value and with a map, in a real pm process; the next option is not taken as its value"
+repro_steps: pm linear sync --team ENG --project-map --dry-run
+resolution: "The option is registered as '--project-map [map]', the form of pm for an optional value."
+expected_result: A plan that tags with the project names
+actual_result: "The new test runs sync and import in a real pm process: without a value, before another option, with a map, and without the option."
+files[2]{path,scope}:
+  index.ts,project
+  test/bare-options.test.ts,project
+tests[1]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  npm run build && node --test test/bare-options.test.ts,project,claude-orchestrator,"2026-12-29T04:52:31.574Z",local_mutation,fix/bare-project-map
+close_reason: Both commands take --project-map without a value
+body: ""
