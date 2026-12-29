@@ -1,33 +1,30 @@
 /** Prove acquisition and writer-selection regressions fail in disposable copies. */
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import {
   withRevertWorkspace,
   proveSourceReverts,
-  writeRevertReport,
+  reportRestored,
   revertEnvironment,
-  assertFixed,
-  runRevertTests,
 } from "./support/revert-proof.ts";
+import { isMainInvocation } from "../scripts/script-launcher.ts";
 
-await withRevertWorkspace("linear-ownership-parity-revert-", ["test/ownership.test.ts", "test/native-reference.ts"], async (source, scratch, checkoutUnchanged) => {
-  const original = await readFile(join(source, "index.ts"), "utf8");
-  const mutants = [
-    { name: "ownership acquisition omits team metadata", before: "issue(id: $id) { ${LINEAR_IMPORT_FIELDS} }",
-      after: "issue(id: $id) { id identifier title description priority estimate updatedAt state { name type } labels(first: 128) { nodes { name } pageInfo { hasNextPage } } dueDate cycle { name } assignee { name email } project { name } customer { name } url }" },
-    { name: "previewLinearOwnership selects the legacy writer for a scale-aware issue",
-      before: "fetchIssues: async () => [issue]",
-      after: "fetchIssues: async () => [{ ...issue, team: undefined }]" },
-    { name: "legacy projection loses isolated repeat-closure compatibility",
-      before: "projectionForce: !issue.team",
-      after: "projectionForce: false", pattern: "ownership retains isolated", failure: "projection_failed" },
-  ];
+const testFiles = ["test/ownership.test.ts"];
+const defaultPattern = "ownership shares every import writer";
+/** Files and selector for the restored checkout. */
+export const restored = { files: testFiles, pattern: "ownership shares every import writer|ownership retains isolated" };
+
+const mutants = [
+  { name: "ownership acquisition omits team metadata", before: "issue(id: $id) { ${LINEAR_IMPORT_FIELDS} }",
+    after: "issue(id: $id) { id identifier title description priority estimate updatedAt state { name type } labels(first: 128) { nodes { name } pageInfo { hasNextPage } } dueDate cycle { name } assignee { name email } project { name } customer { name } url }" },
+  { name: "previewLinearOwnership selects the legacy writer for a scale-aware issue",
+    before: "fetchIssues: async () => [issue]",
+    after: "fetchIssues: async () => [{ ...issue, team: undefined }]" },
+];
+
+/** Mutations and their test selectors, shared with the proof catalog. */
+export const proofs = mutants.map((m) => ({ ...m, source: "index.ts", testFiles, pattern: defaultPattern }));
+
+if (isMainInvocation(process.argv, import.meta.url)) await withRevertWorkspace("linear-ownership-parity-revert-", ["test/ownership.test.ts", "test/native-reference.ts"], async (source, scratch, checkoutUnchanged) => {
   const variables = revertEnvironment(scratch);
-  await writeFile(join(scratch, "index.ts"), original);
-  const results = await proveSourceReverts(scratch, mutants, ["test/ownership.test.ts"], "projection must equal SDK-read imported state", "ownership shares every import writer");
-  const fixed = runRevertTests(source, variables, ["test/ownership.test.ts"], "ownership shares every import writer|ownership retains isolated");
-  assertFixed(fixed, 2);
-  const reviewedCheckoutMutated = checkoutUnchanged();
-  const report = { reverted: results, fixed: { passed: 2, failed: 0 }, reviewedCheckoutMutated };
-  await writeRevertReport(report);
+  const results = await proveSourceReverts(scratch, proofs, testFiles, "projection must equal SDK-read imported state", defaultPattern);
+  await reportRestored(source, variables, restored, 2, results, checkoutUnchanged);
 });

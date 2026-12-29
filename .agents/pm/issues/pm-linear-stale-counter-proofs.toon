@@ -2,11 +2,63 @@ id: pm-linear-stale-counter-proofs
 title: Counter-proofs that are not part of CI are out of date
 description: "The scripts test/revert-*.ts are started by hand. Since relations.ts exists they stopped at a missing module; the shared helper copies every module now. In revert-forward-import.ts the change 'native preview includes installed runtime code pointers as tracker data' no longer breaks a test: find out whether pm covers it itself, as it does for a repeated close, and then remove or renew the proof."
 type: Issue
-status: open
+pm_format_version: 2
+status: closed
 priority: 3
 tags: []
 created_at: "2026-12-29T13:13:32.333Z"
-updated_at: "2026-12-29T13:13:32.333Z"
+updated_at: "2026-12-29T22:58:06.482Z"
+closed_at: "2026-12-29T22:58:04.181Z"
+completed_at: "2026-12-29T22:58:04.181Z"
 author: claude-orchestrator
 acceptance_criteria: "Every script test/revert-*.ts ends with 0, and something notices when one stops working"
+resolution: "All 11 scripts work again; two proofs that pm covers itself are gone; a test in npm test checks scripts, anchors and test names"
+expected_result: The acceptance criteria hold
+actual_result: 56 mutations caught; an anchor broken on purpose turns the new test red; revert-preview-contract.ts runs through in 64 s
+comments[5]{created_at,author,text}:
+  "2026-12-29T20:24:35.982Z",codex-agent,Checking the complete proof inventory against the current source. The pinned previewItemMutations implementation has an exclusion for installed extension node_modules. I will verify it with a real tracker and check the package host floor before deciding whether to remove the redundant mutation.
+  "2026-12-29T20:35:18.845Z",codex-agent,"The direct pinned pm 2026.12.29 preview accepted the terminal update with a dangling installed SDK link and preserved source item, history and symlink. The old mirror-bypass mutation passed its forward import test. The declared 2026.10.24 SDK preview accepted without the link and refused with ENOENT on the link, so keep the package mirror. Its existing installed-host-link regression covers this filter, and removing the filter in a disposable copy failed the existing forward-only title regression. The pinned SDK also recorded exactly one close when closed status was sent twice. Removing forced legacy projection passed the custom-terminal-role ownership case, so that redundant mutation was dropped too."
+  "2026-12-29T20:59:00.549Z",codex-agent,"Node 26.13.0 and npm 11.20.0: pm test --run --progress ran all eleven proof scripts in 1355.378 seconds. All 56 remaining mutations failed their selected assertions and the current source passed. The unconfirmed exit-status mutation now targets both status predicates, and the admission proof uses the shared copy so it loads relations.ts. Missing, duplicate and overlapping anchors were rejected. The forward proof passed again after reusing the shared assertion helper. Typecheck, build, build:test, lint, docstring and duplication gates passed. Keep the 20,001- and 65,537-entry and 64 MiB proof fixtures manual. A smaller CI Deep suite could exercise the same admission policy with fixture-sized limits and keep physical-limit coverage on demand."
+  "2026-12-29T21:20:26.599Z",codex-agent,The aggregate runner now lets each proof enforce its own test timeouts and finish cleaning its copy. A disposable probe shortened the old wrapper timer and showed that it interrupted a proof after it began and before its finally cleanup. The revised runner completed that same proof and wrote the cleanup receipt. The linked forward-import replay caught three mutations and passed all three restored cases. The full eleven-script run and measured duration remain recorded above.
+  "2026-12-29T21:42:44.252Z",codex-agent,"Added the normal proof catalog test for eleven guarded script definitions and 58 anchors. It parses test names without running mutations or child tests, and checks restored selectors too. In a disposable copy, a changed estimate anchor, a renamed estimate test and an unregistered revert script each failed with the expected diagnostic. Restoring those inputs passed the same test. The focused forward replay now has a 2460-second linked budget for its four 600-second child limits and cleanup overhead. The complete proof run remains manual."
+files[9]{path,scope}:
+  test/forward-import.test.ts,project
+  test/ownership.test.ts,project
+  test/proof-definitions.test.ts,project
+  test/revert-forward-import.ts,project
+  test/revert-import-boundaries.ts,project
+  test/revert-import-mirror-admission.ts,project
+  test/revert-ownership-import-parity.ts,project
+  test/run-reverts.ts,project
+  test/support/revert-proof.ts,project
+tests[3]:
+  - command: "npm run test:reverts"
+    scope: project
+    timeout_seconds: 2400
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-29T20:35:23.312Z"
+      source_kind: local_mutation
+      source_ref: test/working-revert-proofs
+  - command: node test/revert-forward-import.ts
+    scope: project
+    timeout_seconds: 2460
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-29T21:19:59.548Z"
+      source_kind: local_mutation
+      source_ref: test/working-revert-proofs
+    updated_by: codex-agent
+    updated_at: "2026-12-29T21:39:10.744Z"
+  - command: node --test --test-concurrency=1 test/proof-definitions.test.ts
+    scope: project
+    timeout_seconds: 30
+    provenance:
+      author: codex-agent
+      created_at: "2026-12-29T21:40:54.313Z"
+      source_kind: local_mutation
+      source_ref: test/working-revert-proofs
+docs[1]{path,scope}:
+  .github/workflows/ci-deep.yml,project
+close_reason: Checked by the orchestrator with its own tests
 body: ""
