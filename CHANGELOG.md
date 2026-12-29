@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Counter-proofs that are not part of CI are out of date ([pm-linear-stale-counter-proofs](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-stale-counter-proofs.toon))
 - Work with pm 2026.12.29 ([pm-linear-pm-2026-12-29](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-pm-2026-12-29.toon))
 
 ## 2026.12.29 - 2026-12-29
