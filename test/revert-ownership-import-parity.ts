@@ -18,9 +18,6 @@ await withRevertWorkspace("linear-ownership-parity-revert-", ["test/ownership.te
     { name: "previewLinearOwnership selects the legacy writer for a scale-aware issue",
       before: "fetchIssues: async () => [issue]",
       after: "fetchIssues: async () => [{ ...issue, team: undefined }]" },
-    { name: "legacy projection loses isolated repeat-closure compatibility",
-      before: "projectionForce: !issue.team",
-      after: "projectionForce: false", pattern: "ownership retains isolated", failure: "projection_failed" },
   ];
   const variables = revertEnvironment(scratch);
   await writeFile(join(scratch, "index.ts"), original);

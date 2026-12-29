@@ -6,7 +6,24 @@ status: open
 priority: 3
 tags: []
 created_at: "2026-12-29T13:13:32.333Z"
-updated_at: "2026-12-29T13:13:32.333Z"
+updated_at: "2026-12-29T20:59:04.389Z"
 author: claude-orchestrator
 acceptance_criteria: "Every script test/revert-*.ts ends with 0, and something notices when one stops working"
+comments[3]{created_at,author,text}:
+  "2026-12-29T20:24:35.982Z",codex-agent,Checking the complete proof inventory against the current source. The pinned previewItemMutations implementation has an exclusion for installed extension node_modules. I will verify it with a real tracker and check the package host floor before deciding whether to remove the redundant mutation.
+  "2026-12-29T20:35:18.845Z",codex-agent,"The direct pinned pm 2026.12.29 preview accepted the terminal update with a dangling installed SDK link and preserved source item, history and symlink. The old mirror-bypass mutation passed its forward import test. The declared 2026.10.24 SDK preview accepted without the link and refused with ENOENT on the link, so keep the package mirror. Its existing installed-host-link regression covers this filter, and removing the filter in a disposable copy failed the existing forward-only title regression. The pinned SDK also recorded exactly one close when closed status was sent twice. Removing forced legacy projection passed the custom-terminal-role ownership case, so that redundant mutation was dropped too."
+  "2026-12-29T20:59:00.549Z",codex-agent,"Node 26.13.0 and npm 11.20.0: pm test --run --progress ran all eleven proof scripts in 1355.378 seconds. All 56 remaining mutations failed their selected assertions and the current source passed. The unconfirmed exit-status mutation now targets both status predicates, and the admission proof uses the shared copy so it loads relations.ts. Missing, duplicate and overlapping anchors were rejected. The forward proof passed again after reusing the shared assertion helper. Typecheck, build, build:test, lint, docstring and duplication gates passed. Keep the 20,001- and 65,537-entry and 64 MiB proof fixtures manual. A smaller CI Deep suite could exercise the same admission policy with fixture-sized limits and keep physical-limit coverage on demand."
+files[8]{path,scope}:
+  test/forward-import.test.ts,project
+  test/ownership.test.ts,project
+  test/revert-forward-import.ts,project
+  test/revert-import-boundaries.ts,project
+  test/revert-import-mirror-admission.ts,project
+  test/revert-ownership-import-parity.ts,project
+  test/run-reverts.ts,project
+  test/support/revert-proof.ts,project
+tests[1]{command,scope,timeout_seconds,provenance{author,created_at,source_kind,source_ref}}:
+  "npm run test:reverts",project,2400,codex-agent,"2026-12-29T20:35:23.312Z",local_mutation,test/working-revert-proofs
+docs[1]{path,scope}:
+  .github/workflows/ci-deep.yml,project
 body: ""

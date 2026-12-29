@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { tmpdir, devNull } from "node:os";
 import { join } from "node:path";
-import { withRevertWorkspace, writeRevertReport, revertEnvironment, runRevertTests, assertFixed } from "./support/revert-proof.ts";
+import { withRevertWorkspace, writeRevertReport, revertEnvironment, replaceOccurrence, runRevertTests, assertFixed } from "./support/revert-proof.ts";
 await withRevertWorkspace("linear-mirror-reverts-", ["test/import-isolation-budget.test.ts"], async (root, scratch, checkoutUnchanged) => {
   const original = await readFile(join(root, "index.ts"), "utf8");
   const mutants = [
@@ -16,8 +16,7 @@ await withRevertWorkspace("linear-mirror-reverts-", ["test/import-isolation-budg
   const variables = revertEnvironment(scratch, { GIT_CEILING_DIRECTORIES: undefined, TMPDIR: tmpdir(), GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" });
   const results = [];
   for (const mutant of mutants) {
-    assert.ok(original.includes(mutant.before), mutant.name);
-    await writeFile(join(scratch, "index.ts"), original.replace(mutant.before, mutant.after));
+    await writeFile(join(scratch, "index.ts"), replaceOccurrence(original, mutant.before, mutant.after, mutant.name));
     const result = runRevertTests(scratch, variables, ["test/import-isolation-budget.test.ts"], undefined, 1500000);
     assert.equal(result.status, 1, `${mutant.name}: ${(result.stdout + result.stderr).slice(-1800)}`);
     assert.match(result.stdout + result.stderr, /Tracker isolation budget exceeded|AssertionError/);

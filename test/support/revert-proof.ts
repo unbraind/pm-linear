@@ -53,12 +53,11 @@ export function runRevertTests(cwd: string, env: NodeJS.ProcessEnv, files: strin
 }
 
 /** Replace exactly one intended occurrence so a drifted mutation fails loudly. */
-export function replaceOccurrence(original: string, before: string, after: string, name: string, occurrence = 0): string {
-  let offset = -1;
-  for (let index = 0; index <= occurrence; index++) {
-    offset = original.indexOf(before, offset + 1);
-    assert.ok(offset >= 0, name);
-  }
+export function replaceOccurrence(original: string, before: string, after: string, name: string): string {
+  const offset = original.indexOf(before);
+  const count = offset === -1 ? "none" : offset === original.lastIndexOf(before) ? "one" : "multiple";
+  assert.ok(before.length > 0 && count === "one", `${name}: expected exactly one anchor, found ${count}: ${before}`);
+  assert.notEqual(before, after, `${name}: mutation must change the source`);
   return original.slice(0, offset) + after + original.slice(offset + before.length);
 }
 

@@ -5,6 +5,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node
 import { devNull, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { checkoutState } from "./checkout-state.ts";
+import { replaceOccurrence, revertEnvironment } from "./support/revert-proof.ts";
 
 const source = resolve(import.meta.dirname, "..");
 const before = checkoutState(source);
@@ -46,8 +47,7 @@ try {
   for (const mutation of mutations) {
     await writeFile(join(scratch, helperPath), helper);
     await writeFile(join(scratch, itemPath), item);
-    assert.ok(mutation.original.includes(mutation.from), mutation.name);
-    await writeFile(join(scratch, mutation.file), mutation.original.replace(mutation.from, mutation.to));
+    await writeFile(join(scratch, mutation.file), replaceOccurrence(mutation.original, mutation.from, mutation.to, mutation.name));
     const run = spawnSync(process.execPath, command, { cwd: scratch, env: variables, encoding: "utf8", timeout: 60_000 });
     assert.equal(run.status, 1, `${mutation.name}: ${run.stdout}\n${run.stderr}`);
     assert.match(run.stdout, /ERR_ASSERTION/);

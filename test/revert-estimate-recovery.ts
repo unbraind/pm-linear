@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withRevertWorkspace, proveSourceReverts, writeRevertReport, revertEnvironment, runRevertTests, assertFixed } from "./support/revert-proof.ts";
+import { withRevertWorkspace, proveSourceReverts, replaceOccurrence, writeRevertReport, revertEnvironment, runRevertTests, assertFixed } from "./support/revert-proof.ts";
 
 await withRevertWorkspace("linear-recovery-revert-", ["test/native-reference.ts", "test/estimate-units.test.ts", "test/smoke.test.ts", "manifest.json", "package.json", "package-lock.json"], async (source, scratch, checkoutUnchanged) => {
   const original = await readFile(join(source, "index.ts"), "utf8");
@@ -35,15 +35,12 @@ await withRevertWorkspace("linear-recovery-revert-", ["test/native-reference.ts"
   await writeFile(join(scratch, "index.ts"), original);
   const results = await proveSourceReverts(scratch, mutants.map((m) => ({ ...m, failure: new RegExp(m.failure, "i") })), ["test/estimate-units.test.ts"]);
   await writeFile(join(scratch, "index.ts"), original);
-  for (const file of ["manifest.json", "package.json", "package-lock.json"]) {
-    const value = JSON.parse(await readFile(join(scratch, file), "utf8")) as {
-      pm_min_version?: string; peerDependencies?: Record<string, string>;
-      packages?: Record<string, { peerDependencies: Record<string, string> }>;
-    };
-    if (file === "manifest.json") value.pm_min_version = "2026.10.4";
-    else if (file === "package.json") value.peerDependencies!["@unbrained/pm-cli"] = ">=2026.10.4";
-    else value.packages![""].peerDependencies["@unbrained/pm-cli"] = ">=2026.10.4";
-    await writeFile(join(scratch, file), JSON.stringify(value));
+  for (const [file, field, minimum] of [
+    ["manifest.json", "pm_min_version", ""], ["package.json", "@unbrained/pm-cli", ">="], ["package-lock.json", "@unbrained/pm-cli", ">="],
+  ]) {
+    const path = join(scratch, file);
+    const current = await readFile(path, "utf8");
+    await writeFile(path, replaceOccurrence(current, `"${field}": "${minimum}2026.10.24"`, `"${field}": "${minimum}2026.10.4"`, `${file} host floor`));
   }
   const floor = runRevertTests(scratch, variables, ["test/smoke.test.ts"], "declared host minimum");
   assert.equal(floor.status, 1); assert.ok((floor.stdout + floor.stderr).includes("the declared minimum must include guarded schema loading"));
