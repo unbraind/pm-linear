@@ -36,7 +36,7 @@ import { installLinearCli } from "./support/installed-cli.ts";
 
 import type { PreflightOverrideContext } from "@unbrained/pm-cli/sdk/authoring";
 
-import { CommandError, resolveRequestTimeoutMs, LinearSchemaRefusal, syncLinearIssues, type SyncOptions } from "../index.ts";
+import { CommandError, resolveLinearEndpoint, resolveRequestTimeoutMs, LinearSchemaRefusal, syncLinearIssues, type SyncOptions } from "../index.ts";
 
 
 /**
@@ -247,7 +247,14 @@ test("fetchAllLinearIssues surfaces a GraphQL errors envelope as a CommandError"
     body: JSON.stringify({ errors: [{ message: "rate limited by upstream" }] }),
   }));
   const root = managedWorkspace(t, "pm-linear-net-", server);
-  await assertSyncRejects(root, server.url, /Linear API error: rate limited by upstream/);
+  await withLinearEnv(server.url, async () => {
+    await assert.rejects(syncLinearIssues(defaultSync, root), (error: unknown) => {
+      assert.ok(error instanceof CommandError);
+      assert.match(error.message, /Linear API error: issue list rejected/);
+      assert.doesNotMatch(error.message, /rate limited by upstream/);
+      return true;
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -408,6 +415,12 @@ test("bare HTTP and HTTPS endpoint defaults fail through the real diagnostic pat
   }
 });
 
+test("the default endpoint resolves to Linear HTTPS without opening a connection", async () => {
+  await withEnv({ LINEAR_API_BASE_URL: undefined }, async () => {
+    assert.deepEqual(resolveLinearEndpoint(), { hostname: "api.linear.app", port: 443, path: "/graphql", useTls: true });
+  });
+});
+
 test("a 401 auth failure is non-retriable and yields a USAGE CommandError", async (t) => {
   const server = await startLinearServer(() => ({ status: 401, body: "{}" }));
   const root = managedWorkspace(t, "pm-linear-net-", server);
@@ -524,10 +537,10 @@ function pushRead(query: string | undefined, variables?: unknown): LinearRespons
   return query?.includes("issue(id:") ? { body: JSON.stringify({ data: { issue: null } }) } : undefined;
 }
 
-/** A successful issueCreate/issueUpdate mutation response. */
+/** Successful mutation acknowledgements for create and update test responses. */
 function mutationOk(identifier: string): string {
   return JSON.stringify({
-    data: { issueCreate: { success: true, issue: { id: `lin-${identifier}`, identifier, url: `https://linear.app/issue/${identifier}` } } },
+    data: { issueUpdate: { success: true }, issueCreate: { success: true, issue: { id: `lin-${identifier}`, identifier, url: `https://linear.app/issue/${identifier}` } } },
   });
 }
 
@@ -786,7 +799,7 @@ test("identity export class: duplicate native provenance is retained for reads b
 });
 
 for (const [title, team, response, error] of [
-  ["surfaces a GraphQL error from the team lookup", "ENG", { errors: [{ message: "bad team query" }] }, /Linear API error resolving team ENG: bad team query/],
+  ["surfaces a GraphQL error from the team lookup", "ENG", { errors: [{ message: "bad team query" }] }, /Linear API error resolving team ENG\. Check team permissions/],
   ["rejects an unknown team with NOT_FOUND", "NOPE", { data: { teams: { nodes: [] } } }, /Linear team "NOPE" not found/],
 ] as const) {
   test("resolveTeamContext " + title, async (t) => {
@@ -820,7 +833,7 @@ test("the preflight override injects a USAGE sentinel when LINEAR_API_KEY is mis
       dispatch.command("linear sync", { team: "ENG", ...opts }),
       { code: "unknown_option", message: /__linear_preflight_error/ },
     );
-    const run = await installLinearCli(root);
+    const run = await installLinearCli(root, new URL("../index.ts", import.meta.url));
     const home = path.join(root, "test-home");
     assertNoCliTelemetry(home, "package install");
     for (const format of [[], ["--json"]]) {
@@ -902,7 +915,7 @@ test("linear validate without a key reports MISSING in the human-readable path",
 
 for (const [title, viewer, json, errors] of [
   ["succeeds when the viewer resolves", { data: { viewer: { id: "viewer-1" } } }, false, []],
-  ["fails on a GraphQL error from the viewer", { errors: [{ message: "invalid token" }] }, false, [/invalid token/]],
+  ["fails on a GraphQL error from the viewer", { errors: [{ message: "https://example.invalid/webhook/synthetic-secret" }] }, false, [/Linear API rejected the credentials/]],
   ["reports a typed field diagnostic for a malformed viewer id", { data: { viewer: { id: null } } }, true,
     [/source_invalid: viewer\.viewer\.id/, /matching the documented schema/]],
   ["fails when the API is unreachable", undefined, true, [/Linear API unreachable/]],
@@ -919,7 +932,47 @@ for (const [title, viewer, json, errors] of [
         const diag = result as { networkOk: boolean; networkError?: string };
         assert.equal(diag.networkOk, false);
         for (const diagnostic of errors) assert.match(diag.networkError ?? "", diagnostic);
+        assert.doesNotMatch(diag.networkError ?? "", /synthetic-secret/);
       }
     });
   });
 }
+
+test("a linked export requires a positive update acknowledgement and keeps provider strings private", async (t) => {
+  const cases = [
+    { data: {} },
+    { data: { issueUpdate: { success: "true" } } },
+    { data: { issueUpdate: { success: false } } },
+    { errors: [{ message: "https://example.invalid/webhook/synthetic-secret" }] },
+    { data: { issueUpdate: { success: true } } },
+  ];
+  let count = 0;
+  const server = await startLinearServer(({ query, variables }) => pushRead(query, variables) ?? {
+    body: JSON.stringify(cases[count++]),
+  });
+  const { root, dispatch } = await networkWorkspace(t, server);
+  createWorkspaceItem(root, "Change this title", [
+    "--description", "[linear] linear_id=remote-update linear_url=https://linear.app/ENG-1",
+  ]);
+  const messages: string[] = [];
+  t.mock.method(console, "error", (message: string) => { messages.push(message); });
+  await withLinearEnv(server.url, async () => {
+    for (const [index] of cases.entries()) {
+      const confirmed = index === cases.length - 1;
+      const offset = messages.length;
+      const response = await dispatch.exporter({ team: "ENG", push: true }, true);
+      assertReceiptFields(response.result, { updated: Number(confirmed), skipped: Number(!confirmed), success: confirmed });
+      assert.equal(response.exitCode ?? 0, confirmed ? 0 : 1);
+      if (!confirmed) assert.match(messages.slice(offset).join("\n"), index < 2 ? /was not confirmed/ : /issueUpdate failed/);
+    }
+  });
+  assert.equal(count, cases.length);
+  assert.doesNotMatch(messages.join("\n"), /synthetic-secret/);
+});
+
+test("preview renders the default priority when the mapping omits it", async (t) => {
+  const { root, dispatch } = await networkWorkspace(t);
+  createWorkspaceItem(root, "Preview priority", ["--priority", "1"]);
+  const response = await dispatch.exporter({ map: "priority=ignore" }, true);
+  assert.equal((response.result as { payloads: { priority: number }[] }).payloads[0].priority, 0);
+});

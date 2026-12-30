@@ -11,7 +11,7 @@ import { isMainInvocation } from "../scripts/script-launcher.ts";
 const testFiles = ["test/import-mirror-admission.ts"];
 
 const mutants = [
-  { name: "import preview silently removes its entry admission limit", before: 'return readClosureItems(source, selections, projection, 65536);', after: 'return readClosureItems(source, selections, projection, Infinity);' },
+  { name: "import preview silently removes its entry admission limit", before: 'return readClosureItems(source, [], projection, 65536);', after: 'return readClosureItems(source, [], projection, Infinity);' },
   { name: "shared mirror silently removes its byte admission limit", before: 'files > entryLimit || bytes > 67108864', after: 'files > entryLimit' },
 ];
 

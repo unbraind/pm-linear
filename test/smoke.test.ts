@@ -112,6 +112,7 @@ test("preflight override is scoped to pm-linear's owned command paths", async ()
   const invocations: ReadonlyArray<readonly [string, Record<string, unknown>, boolean]> = [
     ["linear sync", {}, true],
     ["linear sync", { "dry-run": true }, false],
+    ["linear sync", { atomic: true }, false],
     ["linear sync", { "dry-run": true, atomic: true, forwardOnly: true }, true],
     ["linear import", {}, true],
     ["linear import", { "dry-run": true }, false],
@@ -121,6 +122,7 @@ test("preflight override is scoped to pm-linear's owned command paths", async ()
     ["linear-sync import", { "dry-run": true, atomic: true, forwardOnly: true }, true],
     ["linear export", {}, false],
     ["linear export", { push: true }, true],
+    ["linear export", { push: true, atomic: true }, true],
     ["linear export", { push: true, "dry-run": true }, false],
     ["linear export", { "dry-run": true }, false],
   ];

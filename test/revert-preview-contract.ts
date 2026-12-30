@@ -14,7 +14,8 @@ const testFiles = ["test/ownership.test.ts", "test/estimate-units.test.ts"];
 export const restored = { files: testFiles, pattern: "projection refuses|every simulated|model oracle|read-only tracker projections" };
 
 const mutants = [
-  { name: "ownership certifies skipped coordinator state", file: "index.ts", before: "if (result.importMode) {", after: "if (false) {", pattern: "projection refuses" },
+  { name: "ownership certifies skipped coordinator state", file: "index.ts", before: `if (result.skipped || result.unconfirmed || outcomes.length !== selectedIds.length || selectedIds.some((id) =>
+          !outcomes.some((row) => row.id === id && !row.code && ["created", "updated", "unchanged"].includes(row.action)))) {`, after: "if (false) {", pattern: "projection refuses" },
   { name: "owned projection retains read-only history files", file: "index.ts", before: 'else if (entry.isFile() && ((await lstat(join(entry.parentPath, entry.name))).mode & 0o200) === 0) await chmod(join(entry.parentPath, entry.name), 0o600);', after: '', pattern: "read-only tracker projections" },
   { name: "import route all routes drops simulation mode", file: "index.ts", before: "dryRun: Boolean(result.dryRun)", after: "dryRun: false", pattern: "every simulated" },
   { name: "empty provider pages drop simulation mode", file: "index.ts", before: 'unconfirmed: 0, ...(options.dryRun ? { dryRun: true, prepared: [] } : {})', after: 'unconfirmed: 0', pattern: "every simulated" },

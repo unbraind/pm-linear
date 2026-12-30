@@ -6,12 +6,12 @@ status: open
 priority: 2
 tags: []
 created_at: "2026-09-18T03:12:35.441Z"
-updated_at: "2026-10-22T12:13:17.258Z"
+updated_at: "2026-12-30T21:24:20.417Z"
 author: pi-agent
 acceptance_criteria: "npm run coverage reports 100.00 lines/branches/functions for index.ts; coverageGate.thresholds all 100; npm run release:check exits 0; no gate weakened."
 resolution: Coverage acceptance remains unmet; PR #162 closure is withdrawn.
 actual_result: "Main 7f2473765ca6 configures 99/96/100 thresholds. Retained final validation reports index.ts at 99.29% lines, 96.67% branches and 100% functions; commit 45f0c4800ea2 is partial delivery, not completion of the 100/100/100 acceptance criteria."
-comments[14]{created_at,author,text}:
+comments[19]{created_at,author,text}:
   "2026-09-18T03:12:45.333Z",pi-agent,"Baseline: index.ts lines 74.13 / branches 80.30 / functions 82.61. Single source file. Uncovered: HTTP client (linearRequestOnce/linearRequest/parseRetryAfter/RetriableHttpError), fetchAllLinearIssues, resolveTeamContext, preflightLinear network probe, syncLinearIssues legacy loop, readPmItems error branches, assertSdkFunction/loadAtomicSdk defensive branches, command handlers (sync/validate/import/export/linear-sync), renderImportDryRun, buildValidationReport, assertPreflightOk, readBooleanOption string branch, readProjectMapOption boolean branch. Plan: add LINEAR_API_BASE_URL env seam to redirect HTTPS client to local http server; drive command handlers via harness; cover syncLinearIssues legacy loop via fetchIssues seam + real pm workspace; add sdkLoader seam for defensive SDK branches."
   "2026-09-18T04:20:27.032Z",pi-agent,"Dead-code removed: (1) readPmItems JSON.parse catch — unreachable; the pinned pm CLI emits valid JSON on stdout for any zero-exit 'pm --json list' and exits non-zero (caught by the status guard) with the diagnostic on stderr for every failure. Invariant lives in the pinned @unbrained/pm-cli dev dependency (2026.9.17) 'pm --json list' contract; pinned by test. (2) sync/import command non-CommandError catch-and-rewrap ('Linear sync failed:'/'Linear import failed:') — unreachable; syncLinearIssues and every callee (linearRequest, fetchAllLinearIssues, readPmItems, importLinearAtomic) throw only CommandError, so the thrown error already carries its specific exitCode and propagates unchanged. Invariant lives in syncLinearIssues' throw sites; pinned by test."
   "2026-09-18T05:37:02.696Z",pi-agent,"Stability milestone: both behavioural test files pass together with --test-concurrency=1, but parallel execution reproducibly causes ECONNRESET between their real local HTTP servers under concurrent pm subprocess load. Added --test-concurrency=1 to npm test and scripts/coverage-gate.ts. This does not lower thresholds, skip tests, or alter assertions; it makes the existing full suite deterministic."
@@ -26,7 +26,12 @@ comments[14]{created_at,author,text}:
   "2026-10-22T12:09:14.266Z",codex-agent,"PR #162: verified thread PRRT_kwDOSYpKlc6vCDKN against origin/main 7f2473765ca6, package.json and retained final validation. The closure and exact-100 claim are unsupported. The 2026-10-21 reconciliation comment is superseded by this correction. Reopen without lowering acceptance criteria; correct the result, regenerate the changelog and preserve append-only history. Whole-diff review found the same unsupported-completion class in pm-linear-2cy6. No runtime changes or new coverage certification."
   "2026-10-22T12:11:32.186Z",codex-agent,"Evidence and revert proof: the linked node --input-type=module -e command checks active status, absence of completion fields, unchanged main acceptance criteria, honest retained metrics and unchanged 99/96/100 package thresholds. Using REVIEW_EVIDENCE_REF=f844006c34650cfc8aa2f6e0eee47c92f439624d and REVIEW_ITEM=xw01 rejects the original closed task (exit 1: must remain active); REVIEW_ITEM=2cy6 independently rejects the original closed certification (exit 1). Current corrected records pass both item checks plus the threshold check; pinned pm test pm-linear-xw01 --run --only-last --progress passes 1/1 selected command, with 2 historical full-suite commands intentionally unselected. Tracker-only proof uses immutable prior item snapshots without editing or rewriting history. Supplementary command node --test --test-concurrency=1 test/release-workflow.test.ts test/release-decision.test.ts test/verify-release-changelog-date.test.ts test/verify-release-publish-attestation.test.ts passes 40/40, zero failures/cancellations/skips; no host timeout or retry. Other eight closures retain source/guard and ancestry evidence on main 7f2473765ca6: OIDC/pre-bump preflight, canonical attestation, deterministic dates, immutable workflow pins, same-commit release resume/refusal, protected merge attempts. No additional unsupported closure found."
   "2026-10-22T12:13:17.258Z",codex-agent,"Final tracker-only validation: npm ci passed (9 packages installed, 50 audited, zero vulnerabilities); npm run changelog:full and npm run changelog:check passed. Pinned pm health --check-only --json exits 0 with 10 checks: 8 status=ok and 2 status=warn; integrity and history_drift pass. Overall ok=false remains: extension_host_pm_cli_version_skew is gate_failing (pm-linear-bzam), provenance_value_domain_invalid is advisory (existing pm-linear-jloc). This is not clean strict health. Exact whole-PR inventory is tracker-only; all 11 changed history streams preserve both main and original-PR prefixes and parse as JSONL; new-line privacy and git diff --check pass. No committed dist files or runtime changes. Full npm/Bun release gates are outside the explicit tracker-only gate requirement; supporting delivery suites passed 40/40. Claims released, both corrected items left open."
-files[7]:
+  "2026-12-30T19:57:23.186Z",codex-sol,"Reviewing the December 30 raw coverage gaps. Follow the real SDK contracts, remove redundant fallbacks, and exercise reachable refusals against scratch trackers and loopback Linear responses. Package pins and gate thresholds stay at their existing values."
+  "2026-12-30T20:11:18.710Z",codex-sol,"Focused scratch-tracker tests now exercise native relationship order and cycles, a peer applying the desired update before submission, long and aliased selections, projection and verification faults, SDK loader failures, and provider acknowledgements. Export refusals withhold provider error text. Started the full raw V8 measurement at quick depth."
+  "2026-12-30T20:53:52.979Z",codex-sol,"First full gate ran 526 tests with 524 passing. It found a changed symlink diagnostic and stale source anchors in the existing reversion catalog. Both were corrected. The retained raw files identified one remaining close-plan branch for a deterministic match, now exercised against a real closed SDK item. The 20,000-entry mirror parity case and the anchor catalog pass in focused runs. Started the final raw measurement."
+  "2026-12-30T21:24:16.848Z",codex-sol,"Final raw V8 measurement passed with gate=0, 573 profiles, nine measured source files and zero gaps. All 526 tests passed with no failures, cancellations or skips. Typechecking for source and tests, lint, duplication and docstrings passed. The pinned PM linked checks passed 12 tests in the first selection and four tests in the final selection. The final npm and Bun release checks run against the committed tree."
+  "2026-12-30T21:24:18.208Z",codex-sol,"Behavioral proof used 46 mutations in disposable copies. Failures covered the HTTPS default, partial provider pages, sanitized issue-list, team, viewer and linked export errors, missing and negative write acknowledgements, explicit tracker paths, unlinked and aliased selections, bounded closure and ownership receipts, unsafe mirror entries, changed verification snapshots, label token, shape and ownership checks, bounded regular estimate files, estimate options and scale errors, native dependency direction and cycles, SDK no-op and missing exports, installed preflight routing, preview priorities, package preparation, and the already-closed deterministic match. The restored cases and the existing proof-anchor catalog passed."
+files[20]:
   - path: .agents/pm/chores/pm-linear-2cy6.toon
     scope: project
     note: Same unsupported completion class found during whole-PR self-review
@@ -36,13 +41,39 @@ files[7]:
     scope: project
   - path: scripts/coverage-gate.ts
     scope: project
+  - path: test/atomic.test.ts
+    scope: project
   - path: test/branch-coverage.test.ts
     scope: project
   - path: test/commands.test.ts
     scope: project
+  - path: test/complete-local-reads.test.ts
+    scope: project
+  - path: test/dependency-closure.test.ts
+    scope: project
+  - path: test/estimate-units.test.ts
+    scope: project
+  - path: test/export-changed-fields.test.ts
+    scope: project
   - path: test/network.test.ts
     scope: project
-tests[3]:
+  - path: test/ownership.test.ts
+    scope: project
+  - path: test/prepare-merge-driver.test.ts
+    scope: project
+  - path: test/revert-import-isolation-budget.ts
+    scope: project
+  - path: test/revert-import-mirror-admission.ts
+    scope: project
+  - path: test/revert-preview-contract.ts
+    scope: project
+  - path: test/schema-drift.test.ts
+    scope: project
+  - path: test/smoke.test.ts
+    scope: project
+  - path: test/support/installed-cli.ts
+    scope: project
+tests[5]:
   - command: npm run coverage
     scope: project
     provenance:
@@ -66,6 +97,23 @@ tests[3]:
       created_at: "2026-10-22T12:10:37.003Z"
       source_kind: local_mutation
       source_ref: chore/reconcile-tracker-1021
-docs[1]{path,scope,note}:
+  - command: node --test --test-concurrency=1 --test-name-pattern='positive.update.acknowledgement|dependency.closure.refuses|ownership.refuses|native.ordering|historical.native|credits.no.update|metadata.pagination.refuses|unavailable.SDK.entry.points|skips.merge-driver.registration' test/complete-local-reads.test.ts test/dependency-closure.test.ts test/estimate-units.test.ts test/network.test.ts test/ownership.test.ts test/prepare-merge-driver.test.ts test/schema-drift.test.ts
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-30T20:12:51.321Z"
+      source_kind: local_mutation
+      source_ref: test/hidden-coverage-gaps
+  - command: node --test --test-concurrency=1 --test-name-pattern='atomic.update.and.close.commit.together|projection.refuses.every.skipped.writer|every.revert.script.has.current.anchors|dependency.closure.refuses.a.special.entry' test/atomic.test.ts test/dependency-closure.test.ts test/ownership.test.ts test/proof-definitions.test.ts
+    scope: project
+    timeout_seconds: 300
+    provenance:
+      author: codex-sol
+      created_at: "2026-12-30T20:53:54.882Z"
+      source_kind: local_mutation
+      source_ref: test/hidden-coverage-gaps
+docs[2]{path,scope,note}:
   CHANGELOG.md,project,Regenerated after withdrawing unsupported closures
+  README.md,project,Linear command and SDK behavior
 body: ""

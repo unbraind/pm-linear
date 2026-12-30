@@ -3,6 +3,7 @@ import {
   plainTrackerFixture,
   schemaPage,
   readOnlyServer,
+  cursorProvider,
   completePage,
   selectIssue,
   activateLinearHarness,
@@ -14,9 +15,11 @@ import { testDepth } from "./support/depth.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { PmClient, readSettings, normalizeItemId, getHistoryPath, readHistoryEntries, parseTags, toNonEmptyImportString, verifyHistoryEntries, getItemAt, runWithActiveExtensions } from "@unbrained/pm-cli/sdk";
+import { PmClient, readSettings, normalizeItemId, getHistoryPath, readHistoryEntries, locateItem, readLocatedItem, serializeItemDocument, parseTags, toNonEmptyImportString, verifyHistoryEntries, getItemAt, runWithActiveExtensions } from "@unbrained/pm-cli/sdk";
 import {
   encodeLinearEstimate,
   readLinearEstimate,
@@ -28,6 +31,7 @@ import {
   buildProvenance,
   deriveAtomicItemId,
   LinearEstimateRefusal,
+  LinearSourceRefusal,
   previewLinearOwnership,
   type LinearEstimateTeam,
   type LinearEstimateMapping,
@@ -133,16 +137,42 @@ test("CLI JSON and TOON share the SDK verdict; strict guards and offline files p
   const scale = join(root, "scale.json"); await writeFile(scale, JSON.stringify(team));
   const expected = await inspectLinearEstimates({ team }, root);
   for (const global of [{ json: true }, {}]) {
-    const result = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: " eng ", scale }, global });
+    const result = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: " eng ", scale, limit: 1 }, global });
     assert.deepEqual(result.result, expected);
   }
-  for (const options of [{}, { team: true }, { team: "ENG", scale: true }, { team: "ENG", scale, limit: true }, { team: "ENG", scale, limit: "Infinity" }, { team: "ENG", scale, limit: "" }, { team: "ENG", scale, limit: "0" }, { team: "OPS", scale }, { team: "ENG", scale: "missing.json" }]) {
+  for (const options of [{}, { team: true }, { team: "ENG", scale: true }, { team: "ENG", scale, limit: true }, { team: "ENG", scale, limit: "Infinity" }, { team: "ENG", scale, limit: "" }, { team: "ENG", scale, limit: "0" }, { team: "OPS", scale }, { team: "ENG", scale: "missing.json" }, { team: "ENG", scale: root }]) {
     const result = await harness.runCommand({ command: "linear estimates", pmRoot: root, options, global: { json: true } });
     assert.equal(result.exitCode, 2); assert.match((result.result as { code: string }).code, /^estimate_/);
   }
-  for (const contents of ["broken", " ".repeat(16385), "{}"]) {
+  for (const contents of ["broken", JSON.stringify(team).padEnd(16385), "{}"]) {
     await writeFile(scale, contents);
-    assert.equal((await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: "ENG", scale }, global: {} })).exitCode, 2);
+    const result = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: "ENG", scale }, global: {} });
+    assert.equal(result.exitCode, 2);
+    assert.equal((result.result as { field: string }).field, contents === "{}" ? "estimate.id" : "estimate.scale");
+  }
+});
+
+test("estimate files are checked for a regular entry before opening", async (t) => {
+  const { root } = await fixture(t);
+  const harness = await activateLinearHarness();
+  const directory = join(root, "not-a-scale");
+  await mkdir(directory);
+  const open = fs.promises.open;
+  let opens = 0;
+  const tracker = t.mock.method(fs.promises, "open", (...args: Parameters<typeof open>) => {
+    if (args[0] === directory) opens++;
+    return open(...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = await harness.runCommand({ command: "linear estimates", pmRoot: root,
+      options: { team: "ENG", scale: directory }, global: { json: true } });
+    assert.equal(result.exitCode, 2);
+    assert.equal((result.result as { field: string }).field, "estimate.scale");
+    assert.equal(opens, 0, "a non-regular entry must be refused before opening");
+  } finally {
+    tracker.mock.restore();
+    syncBuiltinESMExports();
   }
 });
 
@@ -362,12 +392,13 @@ test("network inspection and every importer alias preserve the unit contract and
   const { root } = await fixture(t);
   const provider = issue();
   const state = { scale: { ...team }, mode: "valid", queries: [] as string[] };
-  const server = readOnlyServer((query) => {
+  const { server } = cursorProvider(() => state.mode === "denied" ? 401 : 200, async ({ query }) => {
     state.queries.push(query);
     const data = query.includes("LinearEstimateScale") ? { teams: { nodes: state.mode === "empty" ? [] : [state.scale] } }
       : query.includes("LinearSchema") ? schemaPage(team, [{ id: "queue", ...provider.state }])
       : query.includes("viewer") ? { viewer: { id: "reader" } } : { issues: { nodes: [provider], pageInfo: completePage } };
-    return { data, ...(state.mode === "errors" ? { errors: [{ message: "denied" }] } : {}) };
+    if (state.mode === "malformed") return "[]";
+    return JSON.stringify({ data, ...(state.mode === "errors" ? { errors: [{ message: "denied" }] } : {}) });
   });
   await attachFixtureProvider(t, server);
   const harness = await activateLinearHarness();
@@ -381,11 +412,16 @@ test("network inspection and every importer alias preserve the unit contract and
     assert.equal((inspection.result as LinearEstimateReport).rows[0].minutes, 240);
     const exported = await harness.runExporter({ exporter: "linear", pmRoot: root, options: {}, global: { json: true } }); assert.equal(exported.exitCode ?? 0, 0);
   }
-  for (const mode of ["empty", "wrong", "errors"]) {
+  for (const mode of ["empty", "wrong", "errors", "denied"]) {
     state.mode = mode; if (mode === "wrong") state.scale = { ...team, key: "OPS" };
     const result = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: "ENG" }, global: {} });
     assert.equal(result.exitCode, 2); assert.equal((result.result as { code: string }).code, "estimate_scale_unavailable");
   }
+  state.mode = "malformed";
+  const malformed = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: "ENG" }, global: {} });
+  assert.equal(malformed.exitCode, 2);
+  assert.equal((malformed.result as { code: string }).code, "source_invalid");
+  assert.equal((malformed.result as { field: string }).field, "response");
   delete process.env.LINEAR_API_KEY;
   const denied = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: "ENG" }, global: {} }); assert.equal(denied.exitCode, 2);
   await assert.rejects(inspectLinearEstimates({ team }, join(root, "missing")), refusal("estimate_local_unavailable"));
@@ -710,4 +746,89 @@ test("model oracle normalizes hyphenated custom roles and never repeats terminal
     await pm.update(native.item.id, { ...replay, title: `${name} edited` });
     assert.equal((await pm.get(native.item.id, { depth: "deep" })).item.close_reason, current.close_reason);
   }
+});
+
+test("native label records preserve malformed, foreign and unowned tags as literal values", async (t) => {
+  const { root, pm } = await fixture(t);
+  const remote = issue("native-label");
+  remote.labels.nodes = [{ name: "cycle:literal" }];
+  await sync(root, remote);
+  const inserted = (await pm.listAllComplete({ includeBody: true })).items[0];
+  const canonical = inserted.tags!.find((tag) => tag.startsWith("linear-native-label:"))!;
+  const labelRecord = (record: unknown) => "linear-native-label:" + Buffer.from(JSON.stringify(record)).toString("hex");
+  const tags = ["linear-native-label:z", "linear-native-label:ff", labelRecord(null),
+    labelRecord({ format: "pm-linear/label/1", linearId: "foreign", label: "cycle:literal" }),
+    labelRecord({ format: "pm-linear/label/1", linearId: remote.id, label: "ordinary" })];
+  await pm.update(inserted.id, { tags: JSON.stringify([canonical, ...tags]) });
+  const persisted = (await pm.listAllComplete({ includeBody: true })).items[0];
+  assert.deepEqual(itemToLinearPayload(persisted).labels?.sort(), ["cycle:literal", ...tags].sort());
+  assert.deepEqual(itemToLinearPayload({ ...persisted, description: "" }).labels?.sort(), [canonical, ...tags].sort());
+  assert.throws(() => buildItemPlan({ ...remote, id: "invalid label owner!" }, {}), {
+    constructor: LinearSourceRefusal, field: "issue.labels.nodes.name",
+  });
+});
+
+/** Seed two real linked items whose provider order differs from native dependency order. */
+async function linkedPair(t: TestContext) {
+  const { root, pm } = await fixture(t);
+  const a = issue("pair-a"), z = issue("pair-z");
+  const apply = () => syncLinearIssues({ team: "ENG", limit: 2 }, root, { fetchIssues: async () => [a, z] });
+  assert.equal((await apply()).created, 2);
+  const { items } = await pm.listAllComplete();
+  return { root, pm, a, z, apply, aId: findImported(items, a.id).id, zId: findImported(items, z.id).id };
+}
+
+test("import observes native ordering and hierarchy in both directions", async (t) => {
+  const { pm, a, z, aId, zId, apply } = await linkedPair(t);
+  for (const kind of ["blocks", "child"]) {
+    const edge = `id=${aId},kind=${kind}`;
+    await pm.update(zId, { dep: [edge] });
+    a.description = `Changed with ${kind}`;
+    z.description = a.description;
+    const updated = await apply();
+    assert.deepEqual(updated.importResults?.map(({ id, action }) => [id, action]), [[zId, "updated"], [aId, "updated"]]);
+    await pm.update(zId, { depRemove: [edge] });
+  }
+});
+
+test("import refuses historical native relationship cycles and invalid edges before writing", async (t) => {
+  const { root, pm, a, z, aId, zId, apply } = await linkedPair(t);
+  const settings = await readSettings(root);
+  for (const [id, parent] of [[aId, zId], [zId, aId]]) {
+    const located = await locateItem(root, id, settings.id_prefix, settings.item_format);
+    assert.ok(located);
+    const { document } = await readLocatedItem(located);
+    // Persist the historical shape with the real SDK serializer. The current
+    // mutation API refuses this state, so it cannot produce the fixture.
+    document.metadata.parent = parent;
+    await writeFile(located.itemPath, serializeItemDocument(document, { format: located.item_format }));
+  }
+  Object.assign(a, { title: "Never written" });
+  Object.assign(z, { title: "Never written" });
+  const cycle = await apply();
+  assert.equal(cycle.updated, 0);
+  assert.deepEqual(cycle.estimateSkips, [{ id: aId, reason: "superseded" }, { id: zId, reason: "superseded" }]);
+  const located = await locateItem(root, aId, settings.id_prefix, settings.item_format);
+  assert.ok(located);
+  const { document } = await readLocatedItem(located);
+  document.metadata.parent = aId;
+  await writeFile(located.itemPath, serializeItemDocument(document, { format: located.item_format }));
+  const self = await apply();
+  assert.equal(self.updated, 0);
+  assert.deepEqual(self.estimateSkips, cycle.estimateSkips);
+  assert.doesNotMatch((await pm.get(aId)).item.title ?? "", /Never written/);
+});
+
+test("import credits no update when a peer writes the desired value before native submission", async (t) => {
+  const { root, pm } = await fixture(t);
+  const remote = issue("native-noop");
+  assert.equal((await sync(root, remote)).created, 1);
+  const id = findImported((await pm.listAllComplete()).items, remote.id).id;
+  remote.title = "Already applied";
+  const updated = await sync(root, remote, false, undefined, async (stage) => {
+    if (stage === "submit") await pm.update(id, { title: buildItemPlan(remote, {}).title });
+  });
+  assert.equal(updated.updated, 0);
+  assert.deepEqual(updated.importResults?.map(({ action }) => action), ["unchanged"]);
+  assert.equal((await pm.get(id)).item.title, `[${remote.identifier}] Already applied`);
 });

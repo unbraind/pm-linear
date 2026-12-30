@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { normalizeItemId, readSettings } from "@unbrained/pm-cli/sdk";
 
 import {
   CommandError,
@@ -493,6 +494,12 @@ test("atomic update and close commit together", async () => {
     const item = listItems(root).find((candidate) => candidate.id === itemId);
     assert.strictEqual(item?.title, "Completed upstream");
     assert.strictEqual(item?.status, "closed");
+    assert.ok(item);
+    const { id_prefix } = await readSettings(root);
+    const plan = buildAtomicImportMutations("ENG", { ...changed, match: item }, id_prefix, normalizeItemId);
+    assert.equal(plan.itemId, itemId);
+    assert.deepEqual(plan.mutations.map(({ op }) => op), ["create", "update"],
+      "the deterministic plan must leave a previously closed match closed");
     assert.ok(validateOk(root));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

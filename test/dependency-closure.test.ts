@@ -2,6 +2,9 @@ import { attachFixtureProvider, isolatedTrackerEnv, plainTracker, cursorProvider
 import { testDepth } from "./support/depth.ts";
 /** Focused acquisition uses real SDK trackers, bounded HTTP reads and no Git executable. */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { createHash } from "node:crypto";
 import { chmod, lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
@@ -286,6 +289,34 @@ test("read-only source modes and foreign symlink entries cannot cause source wri
   await assert.rejects(fetchLinearDependencyClosure(options, root), refused("local_read_failed"));
 });
 
+test("dependency closure refuses a special entry before the copy admits it", { skip: process.platform === "win32" }, async (t) => {
+  const path = process.env.PATH;
+  const { root, options, requests } = await fixture(t);
+  const pipe = join(root, "fixture-pipe");
+  const made = spawnSync("mkfifo", [pipe], { env: { PATH: path }, encoding: "utf8" });
+  assert.equal(made.status, 0, made.stderr);
+
+  // Observe the actual filter and call the real copier. Node also refuses
+  // FIFOs itself, so the public refusal alone cannot prove early admission.
+  const copy = fs.promises.cp;
+  let admitted = false;
+  const spy = t.mock.method(fs.promises, "cp", (...[source, destination, options]: Parameters<typeof copy>) =>
+    copy(source, destination, { ...options, async filter(path, target) {
+      const include = await options?.filter?.(path, target) ?? true;
+      if (path === pipe) admitted = include;
+      return include;
+    } }));
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(fetchLinearDependencyClosure(options, root), refused("local_read_failed"));
+    assert.equal(requests.length, 0);
+    assert.equal(admitted, false, "the isolation filter must refuse a special entry before copying");
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 /** Change permissions only on test-owned trees and restore them even after a regression fails. */
 async function sourceModes(root: string, writable: boolean): Promise<void> {
   await chmod(root, writable ? 0o700 : 0o555);
@@ -375,4 +406,33 @@ test("path boundary resolves all relative absolute dot trailing slash and symlin
       assert.equal(await snapshot(target), before);
     }
   } finally { process.chdir(saved); }
+});
+
+test("dependency closure refuses an implicit tracker, unlinked selections and aliases before provider access", async (t) => {
+  const { root, pm, options, requests } = await fixture(t);
+  await pm.create({ id: "local-only", title: "No provider provenance", createMode: "progressive" });
+  await assert.rejects(fetchLinearDependencyClosure(options, " "), refused("local_read_failed"));
+  await assert.rejects(fetchLinearDependencyClosure({ items: ["local-only"] }, root), refused("selection_required"));
+  await assert.rejects(fetchLinearDependencyClosure({ items: ["selected", "closure-fixture-selected"] }, root), refused("selection_required"));
+  assert.equal(requests.length, 0);
+});
+
+test("dependency closure renders the whole-issue diagnostic when the provider substitutes an identity", async (t) => {
+  const { root, state } = await fixture(t);
+  state.respond = async () => ({ data: { issue: issue("substitute") } });
+  const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+  const response = await harness.runCommand({ command: "linear closure", pmRoot: root, options: { items: "selected" }, global: { json: true } });
+  assert.equal(response.exitCode, 2);
+  assert.deepEqual(response.result, {
+    ok: false, code: "source_invalid", field: "issue", exit_code: 2,
+    remedy: "Retry with the requested issue identity; provider aliases cannot substitute another issue.",
+    remediation: "Retry with the requested issue identity; provider aliases cannot substitute another issue.",
+  });
+});
+
+test("dependency closure refuses local identities outside its receipt domain", async (t) => {
+  const { root, pm, options } = await fixture(t);
+  await pm.create({ id: "b".repeat(125), title: "Long imported blocker",
+    description: buildProvenance({ id: "b", identifier: "ENG-b" }), createMode: "progressive" });
+  await assert.rejects(fetchLinearDependencyClosure(options, root), refused("source_invalid"));
 });
