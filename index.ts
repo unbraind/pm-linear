@@ -3916,6 +3916,16 @@ export async function syncLinearIssues(
   return { ...result, ...linearImportStatus(result) };
 }
 
+/** Preserve the command-level diagnostic for native import failures. */
+async function syncLinearCommand(options: SyncOptions, pmRoot: string, route: "sync" | "import"): Promise<SyncResult> {
+  try {
+    return await syncLinearIssues(options, pmRoot);
+  } catch (error: unknown) {
+    if (error instanceof CommandError) throw error;
+    throw new CommandError(`Linear ${route} failed: ${errorMessage(error)}`);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Export core — render pm items as Linear issue payloads
 // ---------------------------------------------------------------------------
@@ -4937,7 +4947,7 @@ export default defineExtension({
           console.error(`Using LINEAR_DEFAULT_TEAM=${team.toUpperCase()} (no --team provided).`);
         }
 
-        const result = await syncLinearIssues(syncOpts, ctx.pm_root);
+        const result = await syncLinearCommand(syncOpts, ctx.pm_root, "sync");
 
         const summary =
           `${result.dryRun ? "[dry-run] Would sync" : "Synced"} ${result.synced} issue${result.synced !== 1 ? "s" : ""} ` +
@@ -5100,7 +5110,7 @@ export default defineExtension({
         console.error(`Using LINEAR_DEFAULT_TEAM=${team.toUpperCase()} (no --team provided).`);
       }
 
-      const result = await syncLinearIssues(syncOpts, ctx.pm_root);
+      const result = await syncLinearCommand(syncOpts, ctx.pm_root, "import");
       if (!result.atomic) {
         console.error(
           `${result.dryRun ? "[dry-run] Would import" : "Imported"} ${result.synced} issue(s) (${result.created} new, ${result.updated} updated) ` +

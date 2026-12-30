@@ -30,6 +30,7 @@ import {
   readSettings,
 } from "@unbrained/pm-cli/sdk";
 import {
+  CommandError,
   buildItemPlan,
   itemToLinearPayload,
   linearEstimateScaleRevision,
@@ -898,6 +899,26 @@ test("every simulated import route preserves dry-run receipts and durable source
     assert.equal(direct.dryRun, true); assert.deepEqual(await durable(root), before);
   }
   assert.ok(options.item);
+});
+
+test("sync and import preserve a command diagnostic for mirror policy failures", async (t) => {
+  const { root, state } = await fixture(t);
+  const marker = join(root, "unsupported-link");
+  await symlink(join(root, "settings.json"), marker);
+  const harness = await activateLinearHarness();
+  const options = { team: "ENG", forwardOnly: true, dryRun: true };
+  for (const route of ["sync", "import"]) {
+    const run = route === "sync"
+      ? () => harness.runCommand({ command: "linear sync", pmRoot: root, options, global: { json: true } })
+      : () => harness.runImporter({ importer: "linear", pmRoot: root, options, global: { json: true } });
+    await assert.rejects(run, (error: unknown) => {
+      assert.ok(error instanceof CommandError);
+      assert.equal(error.exitCode, 1);
+      assert.match(error.message, new RegExp(`^Linear ${route} failed: Unsupported tracker entry`));
+      return true;
+    });
+  }
+  assert.ok(state.requests.some((query) => query.includes("issues(")));
 });
 
 test("read-only tracker projections write only in writable owned mirrors", async (t) => {
