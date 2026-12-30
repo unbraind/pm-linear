@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Run the Bun gate of CI Deep at quick depth ([pm-linear-quick-bun-gate](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-quick-bun-gate.toon))
+
+### Dependencies
+
+- Bump minimatch from 11.0.12 to 11.0.31 ([#329](https://github.com/unbraind/pm-linear/pull/329))
+
 ## 2026.12.30 - 2026-12-30
 
 ### Fixed

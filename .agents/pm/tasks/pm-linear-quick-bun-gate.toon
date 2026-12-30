@@ -1,0 +1,21 @@
+id: pm-linear-quick-bun-gate
+title: Run the Bun gate of CI Deep at quick depth
+description: "CI Deep runs the long random test series twice on the same Node, once started by npm and once by Bun. The second run finds nothing the first does not, and holds a machine for a long time."
+type: Task
+status: closed
+priority: 2
+tags: []
+created_at: "2026-12-30T16:20:07.472Z"
+updated_at: "2026-12-30T16:20:21.550Z"
+closed_at: "2026-12-30T16:20:20.225Z"
+completed_at: "2026-12-30T16:20:20.225Z"
+author: claude-orchestrator
+acceptance_criteria: "The Bun gate runs every test at quick depth, the npm gate at full depth"
+resolution: PM_TEST_DEPTH is quick for Bun; the npm gate keeps the full depth
+expected_result: Shorter CI Deep without a lost check
+actual_result: The workflow tests pass; the same setting runs in eleven other packages
+files[2]{path,scope}:
+  .github/workflows/ci-deep.yml,project
+  .github/workflows/dependabot-auto-merge.yml,project
+close_reason: Workflow tests pass
+body: ""
