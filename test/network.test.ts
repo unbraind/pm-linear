@@ -247,14 +247,7 @@ test("fetchAllLinearIssues surfaces a GraphQL errors envelope as a CommandError"
     body: JSON.stringify({ errors: [{ message: "rate limited by upstream" }] }),
   }));
   const root = managedWorkspace(t, "pm-linear-net-", server);
-  await withLinearEnv(server.url, async () => {
-    await assert.rejects(syncLinearIssues(defaultSync, root), (error: unknown) => {
-      assert.ok(error instanceof CommandError);
-      assert.match(error.message, /Linear API error: issue list rejected/);
-      assert.doesNotMatch(error.message, /rate limited by upstream/);
-      return true;
-    });
-  });
+  await assertSyncRejects(root, server.url, /Linear API error: rate limited by upstream/);
 });
 
 // ---------------------------------------------------------------------------
@@ -739,6 +732,8 @@ test("export --push resolves a cycle tag to a concrete cycleId on the create inp
 });
 
 test("export --push isolates a per-item mutation failure and continues the batch", async (t) => {
+  const messages: string[] = [];
+  t.mock.method(console, "error", (message: string) => { messages.push(message); });
   let mutations = 0, failedRows = 2, issues = 0;
   const server = await startLinearServer(({ query, variables }) => {
     const read = pushRead(query, variables);
@@ -764,6 +759,7 @@ test("export --push isolates a per-item mutation failure and continues the batch
       assert.equal(mutations, 2, "both items attempted despite earlier failure");
     }
   });
+  assert.match(messages.join("\n"), /Linear issueCreate failed: boom/);
 });
 
 test("identity export class: duplicate native provenance is retained for reads but never becomes a mutation plan or push", async (t) => {
@@ -799,7 +795,7 @@ test("identity export class: duplicate native provenance is retained for reads b
 });
 
 for (const [title, team, response, error] of [
-  ["surfaces a GraphQL error from the team lookup", "ENG", { errors: [{ message: "bad team query" }] }, /Linear API error resolving team ENG\. Check team permissions/],
+  ["surfaces a GraphQL error from the team lookup", "ENG", { errors: [{ message: "bad team query" }] }, /Linear API error resolving team ENG: bad team query/],
   ["rejects an unknown team with NOT_FOUND", "NOPE", { data: { teams: { nodes: [] } } }, /Linear team "NOPE" not found/],
 ] as const) {
   test("resolveTeamContext " + title, async (t) => {
@@ -915,7 +911,7 @@ test("linear validate without a key reports MISSING in the human-readable path",
 
 for (const [title, viewer, json, errors] of [
   ["succeeds when the viewer resolves", { data: { viewer: { id: "viewer-1" } } }, false, []],
-  ["fails on a GraphQL error from the viewer", { errors: [{ message: "https://example.invalid/webhook/synthetic-secret" }] }, false, [/Linear API rejected the credentials/]],
+  ["fails on a GraphQL error from the viewer", { errors: [{ message: "invalid token" }] }, false, [/invalid token/]],
   ["reports a typed field diagnostic for a malformed viewer id", { data: { viewer: { id: null } } }, true,
     [/source_invalid: viewer\.viewer\.id/, /matching the documented schema/]],
   ["fails when the API is unreachable", undefined, true, [/Linear API unreachable/]],
@@ -932,18 +928,17 @@ for (const [title, viewer, json, errors] of [
         const diag = result as { networkOk: boolean; networkError?: string };
         assert.equal(diag.networkOk, false);
         for (const diagnostic of errors) assert.match(diag.networkError ?? "", diagnostic);
-        assert.doesNotMatch(diag.networkError ?? "", /synthetic-secret/);
       }
     });
   });
 }
 
-test("a linked export requires a positive update acknowledgement and keeps provider strings private", async (t) => {
+test("a linked export requires a positive update acknowledgement and reports the provider reason", async (t) => {
   const cases = [
     { data: {} },
     { data: { issueUpdate: { success: "true" } } },
     { data: { issueUpdate: { success: false } } },
-    { errors: [{ message: "https://example.invalid/webhook/synthetic-secret" }] },
+    { errors: [{ message: "Missing write permission" }] },
     { data: { issueUpdate: { success: true } } },
   ];
   let count = 0;
@@ -963,11 +958,13 @@ test("a linked export requires a positive update acknowledgement and keeps provi
       const response = await dispatch.exporter({ team: "ENG", push: true }, true);
       assertReceiptFields(response.result, { updated: Number(confirmed), skipped: Number(!confirmed), success: confirmed });
       assert.equal(response.exitCode ?? 0, confirmed ? 0 : 1);
-      if (!confirmed) assert.match(messages.slice(offset).join("\n"), index < 2 ? /was not confirmed/ : /issueUpdate failed/);
+      const diagnostic = messages.slice(offset).join("\n");
+      if (index < 2) assert.match(diagnostic, /was not confirmed/);
+      if (index === 2) assert.match(diagnostic, /issueUpdate failed\. Check issue permissions/);
+      if (index === 3) assert.match(diagnostic, /issueUpdate failed: Missing write permission/);
     }
   });
   assert.equal(count, cases.length);
-  assert.doesNotMatch(messages.join("\n"), /synthetic-secret/);
 });
 
 test("preview renders the default priority when the mapping omits it", async (t) => {

@@ -248,7 +248,7 @@ test("import reports unavailable SDK entry points after a real complete tracker 
     catch (error) { console.log(JSON.stringify({ exit: error.exitCode, message: error.message })); }
   `;
   for (const [fault, diagnostic] of [
-    ["missing", /SDK could not be imported.*Install or upgrade/],
+    ["missing", /SDK could not be imported: (?:ENOENT|Cannot find module).*unavailable-sdk\.js.*Install or upgrade/],
     ["incomplete", /does not export readHistoryEntries.*Upgrade/],
   ] as const) {
     const run = spawnSync(process.execPath, ["--input-type=module", "-e", script, entry, root, fault], {
@@ -258,7 +258,6 @@ test("import reports unavailable SDK entry points after a real complete tracker 
     const result = JSON.parse(run.stdout) as { exit: number; message: string };
     assert.equal(result.exit, 2);
     assert.match(result.message, diagnostic);
-    assert.doesNotMatch(result.message, /unavailable-sdk\.js/);
   }
   assert.equal((await pm.listAllComplete()).count, 1);
 });

@@ -248,6 +248,11 @@ interface LinearGraphQLError {
   message: string;
 }
 
+/** Join Linear's explanations for a rejected GraphQL operation. */
+function graphQlErrorText(errors: readonly LinearGraphQLError[]): string {
+  return errors.map(({ message }) => message).join("; ");
+}
+
 /**
  * Linear's GraphQL response envelope, generic over the per-operation `data`
  * payload so each call site types exactly the selection set it reads instead
@@ -1039,7 +1044,7 @@ async function fetchAllLinearIssues(
     );
 
     if (response.errors?.length) {
-      throw new CommandError("Linear API error: issue list rejected. Check permissions and retry a complete read.");
+      throw new CommandError(`Linear API error: ${graphQlErrorText(response.errors)}`);
     }
 
     const invalid = closureInvalidField(response.data, linearIssuesDataShape, "issues");
@@ -3560,14 +3565,14 @@ function assertSdkFunction<F extends (...args: never[]) => unknown>(
   return fn;
 }
 
-/** Report unavailable host SDK modules without including loader paths. */
+/** Report why the host SDK could not be loaded and how to recover. */
 async function loadImportSdk(): Promise<Partial<typeof PublicSdk>> {
   try {
     // eslint-disable-next-line no-restricted-syntax -- Load the optional host peer inside the usage-error boundary.
     return await import("@unbrained/pm-cli/sdk");
-  } catch {
+  } catch (error: unknown) {
     throw new CommandError(
-      "Linear import requires @unbrained/pm-cli>=2026.10.24, but the SDK could not be imported. Install or upgrade @unbrained/pm-cli.",
+      `Linear import requires @unbrained/pm-cli>=2026.10.24, but the SDK could not be imported: ${errorMessage(error)}. Install or upgrade @unbrained/pm-cli.`,
       EXIT_CODE.USAGE,
     );
   }
@@ -4079,10 +4084,11 @@ query($id: String!) {
 }
 `.trim();
 
-/** Send new values for an issue. */
+/** Submit changed issue values and require an explicit success acknowledgement. */
 async function updateIssue(apiKey: string, id: string, input: Record<string, unknown>): Promise<void> {
   const { errors, data } = await linearRequest<{ issueUpdate?: { success?: unknown } }>(apiKey, ISSUE_UPDATE_MUTATION, { id, input });
-  if (errors?.length || data?.issueUpdate?.success === false) throw new Error("Linear issueUpdate failed. Check issue permissions and input values.");
+  if (errors?.length) throw new Error(`Linear issueUpdate failed: ${graphQlErrorText(errors)}`);
+  if (data?.issueUpdate?.success === false) throw new Error("Linear issueUpdate failed. Check issue permissions and input values.");
   if (data?.issueUpdate?.success !== true) throw new Error("Linear issueUpdate was not confirmed. Re-read the issue before retrying.");
 }
 
@@ -4090,7 +4096,7 @@ async function updateIssue(apiKey: string, id: string, input: Record<string, unk
 async function createIssue(apiKey: string, { id, teamId, ...values }: Record<string, unknown> & { id: string; teamId: string }): Promise<CreatedIssue> {
   try {
     const { errors, data } = await linearRequest<{ issueCreate?: { issue?: CreatedIssue } }>(apiKey, ISSUE_CREATE_MUTATION, { input: { id, teamId, ...values } }, false);
-    if (errors?.length) throw new Error("Linear issueCreate failed. Check team permissions and input values.");
+    if (errors?.length) throw new Error(`Linear issueCreate failed: ${graphQlErrorText(errors)}`);
     if (data?.issueCreate?.issue) return data.issueCreate.issue;
     throw new Error("Linear issueCreate returned no issue.");
   } catch (error) {
@@ -4166,7 +4172,7 @@ async function resolveTeamContext(apiKey: string, teamKey: string): Promise<Team
   const resp = await linearRequest<LinearTeamData>(apiKey, TEAM_QUERY, { key: teamKey.toUpperCase() });
   if (resp.errors?.length) {
     throw new CommandError(
-      `Linear API error resolving team ${teamKey}. Check team permissions.`
+      `Linear API error resolving team ${teamKey}: ${graphQlErrorText(resp.errors)}`
     );
   }
   const invalid = closureInvalidField(resp.data, linearTeamDataShape, "team");
@@ -4325,7 +4331,7 @@ async function readCurrentIssues(apiKey: string, ids: readonly string[]): Promis
     try {
       const { errors, data } = await linearRequest<{ issues?: { nodes?: CurrentIssue[] } }>(apiKey, CURRENT_ISSUES_QUERY, { ids: page });
       const nodes = data?.issues?.nodes;
-      if (errors?.length) throw new Error("Linear could not read the linked issues: the provider rejected the read.");
+      if (errors?.length) throw new Error(`Linear could not read the linked issues: ${graphQlErrorText(errors)}`);
       if (!nodes) throw new Error("Linear could not read the linked issues: the answer has no issues.");
       for (const issue of nodes) found.set(issue.id, issue);
     } catch (error) {
@@ -4565,7 +4571,7 @@ async function preflightLinear(
   try {
     const resp = await linearRequest<LinearViewerData>(apiKey, "query { viewer { id } }", {});
     if (resp.errors?.length) {
-      return "Linear API rejected the credentials. Check the API key and its permissions."
+      return `Linear API rejected the credentials: ${graphQlErrorText(resp.errors)}`;
     }
     const invalid = closureInvalidField(resp.data, linearViewerDataShape, "viewer");
     if (invalid) throw new LinearSourceRefusal(invalid);

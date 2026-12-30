@@ -137,14 +137,16 @@ test("CLI JSON and TOON share the SDK verdict; strict guards and offline files p
   const scale = join(root, "scale.json"); await writeFile(scale, JSON.stringify(team));
   const expected = await inspectLinearEstimates({ team }, root);
   for (const global of [{ json: true }, {}]) {
-    const result = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: " eng ", scale, limit: 1 }, global });
+    const result = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: " eng ", scale }, global });
     assert.deepEqual(result.result, expected);
   }
+  const limited = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: " eng ", scale, limit: 1 }, global: { json: true } });
+  assert.deepEqual(limited.result, expected);
   for (const options of [{}, { team: true }, { team: "ENG", scale: true }, { team: "ENG", scale, limit: true }, { team: "ENG", scale, limit: "Infinity" }, { team: "ENG", scale, limit: "" }, { team: "ENG", scale, limit: "0" }, { team: "OPS", scale }, { team: "ENG", scale: "missing.json" }, { team: "ENG", scale: root }]) {
     const result = await harness.runCommand({ command: "linear estimates", pmRoot: root, options, global: { json: true } });
     assert.equal(result.exitCode, 2); assert.match((result.result as { code: string }).code, /^estimate_/);
   }
-  for (const contents of ["broken", JSON.stringify(team).padEnd(16385), "{}"]) {
+  for (const contents of ["broken", " ".repeat(16385), "{}", JSON.stringify(team).padEnd(16385)]) {
     await writeFile(scale, contents);
     const result = await harness.runCommand({ command: "linear estimates", pmRoot: root, options: { team: "ENG", scale }, global: {} });
     assert.equal(result.exitCode, 2);

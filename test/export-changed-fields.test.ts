@@ -95,7 +95,6 @@ test("an issue that Linear does not show is reported", async (t) => {
   next.unreadable = [];
   await push();
   assert.equal(issues.length, 0, "a malformed answer stops the push before it writes");
-  assert.match(said.join("\n"), /could not read the linked issues: the provider rejected the read.*could not read the linked issues: the answer has no issues/s);
-  assert.doesNotMatch(said.join("\n"), /Entity not found/);
+  assert.match(said.join("\n"), /could not read the linked issues: Entity not found.*could not read the linked issues: the answer has no issues/s);
   assert.match(said.join("\n"), /Linear does not show the linked issue\. It was deleted, or this key cannot read it\./);
 });
