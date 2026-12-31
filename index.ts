@@ -4775,7 +4775,7 @@ const linearImportSharedFlags = {
 
 export default defineExtension({
   name: "pm-linear",
-  version: "2026.12.30",
+  version: "2026.12.31",
 
   activate(api: ExtensionApi) {
     registerLinearCommand(api, {
