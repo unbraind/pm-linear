@@ -1,0 +1,33 @@
+id: pm-linear-raw-coverage-gaps
+title: Test or remove the code that no test process ran
+description: "The raw V8 files of the coverage run showed 64 spots in pm-linear that no test process ever ran, many of them refusals that protect data. The merged report of Node hides such spots."
+type: Task
+status: closed
+priority: 2
+tags[2]: coverage,tests
+created_at: "2026-12-31T00:15:44.126Z"
+updated_at: "2026-12-31T00:15:59.023Z"
+closed_at: "2026-12-31T00:15:59.003Z"
+completed_at: "2026-12-31T00:15:59.003Z"
+author: claude-orchestrator
+acceptance_criteria: ops/measure-coverage-gaps.sh of the companion reports gate=0 and 0 gaps; no message and no existing test expectation is lost.
+resolution: "Every reachable spot has a test through the public commands, spots that cannot run are gone, and an issue update counts only after Linear confirmed it."
+expected_result: No spot of pm-linear that no test process ran; messages and existing expectations stay.
+actual_result: gate=0 and 0 gaps. The merged report of Node gives 99.59 percent of the branches of index.ts; pm-linear-xw01 stays open for that.
+files[14]{path,scope}:
+  index.ts,project
+  test/atomic.test.ts,project
+  test/complete-local-reads.test.ts,project
+  test/dependency-closure.test.ts,project
+  test/estimate-units.test.ts,project
+  test/network.test.ts,project
+  test/ownership.test.ts,project
+  test/prepare-merge-driver.test.ts,project
+  test/revert-import-isolation-budget.ts,project
+  test/revert-import-mirror-admission.ts,project
+  test/revert-preview-contract.ts,project
+  test/schema-drift.test.ts,project
+  test/smoke.test.ts,project
+  test/support/installed-cli.ts,project
+close_reason: "Raw V8 measurement of d32ddf6: gate=0, 9 files, 0 gaps."
+body: ""
