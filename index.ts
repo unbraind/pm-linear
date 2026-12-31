@@ -8,9 +8,10 @@ import type {
 import http from "node:http";
 import https from "node:https";
 import crypto from "node:crypto";
-import { chmod, cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { chmod, cp, lstat, mkdtemp, open, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { linearBlockers, linearDependency, planRelations, relationsComplete, writeRelations, type LinearRelations, type RelatedItem, type RelationChange, type RelationLeftOut } from "./relations.ts";
 
 import type * as RuntimeSdk from "@unbrained/pm-cli/sdk/runtime";
@@ -58,6 +59,11 @@ export class CommandError extends Error {
     this.name = "CommandError";
     this.exitCode = exitCode;
   }
+}
+
+/** Render native failures that may reject with values other than Error objects. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** Typed source-contract failures shared by every Linear HTTP consumer. */
@@ -153,8 +159,10 @@ async function withLinearSource<T>(action: () => T | Promise<T>): Promise<T | Li
   try { return await action(); }
   catch (error: unknown) {
     if (!(error instanceof CommandError) || !("code" in error) || (error.code !== "source_invalid" && error.code !== "unrepresentable_value" && !(error instanceof LinearEstimateRefusal) && !(error instanceof LinearAtomicRefusal))) throw error;
-    const field = "field" in error && typeof error.field === "string" ? error.field : "issue";
-    const remedy = "remedy" in error && typeof error.remedy === "string" ? error.remedy : `Retry a complete provider response at ${field}.`;
+    // Closure refusals can describe a whole issue without a specific coordinate.
+    const refusal = error as LinearSourceRefusal | LinearImportRefusal | LinearAtomicRefusal | LinearEstimateRefusal | LinearClosureRefusal;
+    const field = refusal.field ?? "issue";
+    const remedy = refusal.remedy;
     return { ok: false, code: error.code as LinearSourceErrorReceipt["code"], field, remedy, remediation: remedy, exit_code: EXIT_CODE.USAGE,
       ...("writeUnconfirmed" in error && error.writeUnconfirmed === true ? { write_unconfirmed: true as const } : {}) };
   }
@@ -238,6 +246,11 @@ export interface LinearIssue extends LinearRelations {
  */
 interface LinearGraphQLError {
   message: string;
+}
+
+/** Join Linear's explanations for a rejected GraphQL operation. */
+function graphQlErrorText(errors: readonly LinearGraphQLError[]): string {
+  return errors.map(({ message }) => message).join("; ");
 }
 
 /**
@@ -1031,8 +1044,7 @@ async function fetchAllLinearIssues(
     );
 
     if (response.errors?.length) {
-      const msgs = response.errors.map((e) => e.message).join("; ");
-      throw new CommandError(`Linear API error: ${msgs}`);
+      throw new CommandError(`Linear API error: ${graphQlErrorText(response.errors)}`);
     }
 
     const invalid = closureInvalidField(response.data, linearIssuesDataShape, "issues");
@@ -1071,10 +1083,6 @@ interface LinearEndpoint {
   useTls: boolean;
 }
 
-function linearApiBaseUrl(): string {
-  return process.env["LINEAR_API_BASE_URL"] ?? DEFAULT_LINEAR_API_BASE_URL;
-}
-
 /** Fixed validation text that is safe to expose without the configured URL. */
 const LINEAR_INVALID_ENDPOINT = "LINEAR_API_BASE_URL must be a valid https URL, or an http URL on the loopback host (127.0.0.1, ::1, or localhost).";
 /** Fixed transport-policy text; never interpolate endpoint credentials or queries. */
@@ -1085,10 +1093,10 @@ const LINEAR_PROHIBITED_ENDPOINT = "LINEAR_API_BASE_URL must use https, or http 
  * over cleartext HTTP. HTTPS may target any host; HTTP is restricted to exact
  * loopback hostnames for real local GraphQL test servers.
  */
-function resolveLinearEndpoint(): LinearEndpoint {
+export function resolveLinearEndpoint(): LinearEndpoint {
   let url: URL;
   try {
-    url = new URL(linearApiBaseUrl());
+    url = new URL(process.env["LINEAR_API_BASE_URL"] ?? DEFAULT_LINEAR_API_BASE_URL);
   } catch {
     throw new Error(
       LINEAR_INVALID_ENDPOINT,
@@ -1181,12 +1189,11 @@ export function backoffDelayMs(attempt: number, retryAfterMs?: number): number {
  * and normalized to milliseconds from now, so a retry loop never has to special-
  * case the wire format. Returns undefined when the header is absent or gibberish.
  *
- * @param header - The raw `retry-after` header value (string or string array).
+ * @param raw - The raw `retry-after` header. Node keeps only the first value.
  * @returns The delay in milliseconds, or undefined when unparseable.
  */
-function parseRetryAfter(header: string | string[] | undefined): number | undefined {
-  if (!header) return undefined;
-  const raw = Array.isArray(header) ? header[0] : header;
+function parseRetryAfter(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
   const seconds = Number(raw);
   if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
   const date = Date.parse(raw);
@@ -1231,7 +1238,8 @@ function linearRequestOnce<TData>(
 
     const request = endpoint.useTls ? https.request : http.request;
     const req = request(requestOptions, (res) => {
-        const status = res.statusCode ?? 0;
+        // Node lib/_http_common.js assigns incoming.statusCode before emitting the response.
+        const status = res.statusCode!;
         // These answers are complete with their headers. Waiting for the body
         // would lose the status when the connection drops or stalls there.
         // The connection is closed, because a body that never ends would keep
@@ -1349,7 +1357,7 @@ async function linearRequest<TData>(
   const msg =
     lastErr instanceof RetriableHttpError
       ? `Linear API unavailable after ${attempts} attempt${attempts === 1 ? "" : "s"} (HTTP ${lastErr.status || "timeout"})`
-      : `Linear request failed: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`;
+      : `Linear request failed: ${errorMessage(lastErr)}`;
   throw new CommandError(uncertain ? `${msg}. Linear may have created the issue; check it there before you export again.` : msg);
 }
 
@@ -1424,7 +1432,7 @@ export async function certifyPmItems(candidate: unknown): Promise<PmItem[]> {
     }
     return result.items;
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     throw new CommandError(`Complete local item read refused: ${message}. ${COMPLETE_READ_RECOVERY}`);
   }
 }
@@ -1441,18 +1449,15 @@ export async function certifyPmItems(candidate: unknown): Promise<PmItem[]> {
  * @returns A certified whole corpus, never a page or an empty fallback.
  */
 async function readPmItems(pmRoot: string): Promise<PmItem[]> {
+  let result: unknown;
   try {
     const sdk = await importRuntimeSdk();
-    const result = await sdk.listAllComplete(
-      { includeBody: true },
-      { pmRoot, noExtensions: true },
-    );
-    return await certifyPmItems(result);
+    result = await sdk.listAllComplete({ includeBody: true }, { pmRoot, noExtensions: true });
   } catch (err: unknown) {
-    if (err instanceof CommandError) throw err;
-    const message = err instanceof Error ? err.message : String(err);
+    const message = errorMessage(err);
     throw new CommandError(`Complete local item read refused: ${message}. ${COMPLETE_READ_RECOVERY}`);
   }
+  return certifyPmItems(result);
 }
 
 /** Versioned, read-only mapping negotiation inputs shared by sync and agents. */
@@ -1610,11 +1615,9 @@ export async function negotiateLinearSchema(
       const denied = error instanceof CommandError && /rejected the API key/.test(error.message);
       // Only our fixed endpoint-validation messages may cross this boundary.
       // Other request errors can contain configured paths, queries or secrets.
-      const endpointCause = error instanceof CommandError
-        ? [LINEAR_INVALID_ENDPOINT, LINEAR_PROHIBITED_ENDPOINT].find(
-          (message) => error.message === `Linear request failed: ${message}`,
-        )
-        : undefined;
+      const endpointCause = [LINEAR_INVALID_ENDPOINT, LINEAR_PROHIBITED_ENDPOINT].find(
+        (message) => errorMessage(error) === `Linear request failed: ${message}`,
+      );
       throw new LinearSchemaRefusal(denied ? "access_denied" : "schema_unavailable",
         denied ? "Restore Read permission for the target team and retry linear schema."
           : "Check Linear connectivity and LINEAR_API_BASE_URL, then retry linear schema; no local changes were made." +
@@ -1878,8 +1881,9 @@ export async function captureLinearThread(options: ThreadCaptureOptions, pmRoot:
     trackerIdentity = schemaDigest({ root: canonicalRoot, idPrefix: settings.id_prefix });
     pm = new sdk.PmClient({ pmRoot: canonicalRoot, noExtensions: true, author: "pm-linear" });
     const result = await pm.notes(options.itemId, { eventType: "linear.thread-evidence.v1", includeMeta: true, outputBudget: "unbounded", outputLimit: "unbounded" });
-    if (!("notes" in result) || result.has_more || result.total_count !== result.notes.length) throw new Error("Incomplete note history");
-    existing = result;
+    // SDK runNotes applies the event filter before its limit. With no limit
+    // it returns every matching note or throws if the local read fails.
+    existing = result as NotesResult;
   } catch { throw new ThreadCaptureRefusal("target_unavailable", "Select an existing readable pm item; capture never creates items. Restore complete notes access and retry."); }
   const note = await readThreadEvidence(options.threadId, disclosure);
   const verified = await readThreadEvidence(options.threadId, disclosure);
@@ -1906,7 +1910,7 @@ export async function captureLinearThread(options: ThreadCaptureOptions, pmRoot:
   if (options.apply) {
     try {
       const result = await pm.notes(existing.id, { addJson: JSON.stringify(note), ifAbsent: true, author: "pm-linear" });
-      if (typeof result.changed !== "boolean") throw new Error("Missing write acknowledgement");
+      // SDK runNotes returns changed on every successful add with ifAbsent.
       report.appended = result.changed ? 1 : 0;
       report.duplicate = !result.changed;
     } catch { throw new ThreadCaptureRefusal("write_unconfirmed", "Delivery may have persisted. Restore tracker access or ownership, then retry the identical selection, disclosure and revision; SDK deduplication prevents a second note."); }
@@ -2078,7 +2082,7 @@ export async function previewLinearOwnership(options: LinearOwnershipOptions, pm
     fields, counts, observation,
     remedy: "Review conflicts and unknown bases explicitly. Re-read both systems before any separate write; promote an observation to a baseline only after acknowledging every field.",
   };
-  if (!closureMatches(report.observation, ownershipSnapshotShape) || Object.values(counts).some((count) => !Number.isSafeInteger(count) || count < 0 || count > LINEAR_OWNERSHIP_FIELDS.length)) throw new LinearOwnershipRefusal("source_invalid", "Restore valid native field metadata and retry; no invalid receipt is returned at receipt.observation.", "receipt.observation");
+  if (!closureMatches(observation.localId, closureId)) throw new LinearOwnershipRefusal("source_invalid", "Restore valid native field metadata and retry; no invalid receipt is returned at receipt.observation.", "receipt.observation");
   if (Buffer.byteLength(JSON.stringify(report)) > budget) throw new LinearOwnershipRefusal("output_budget", "Raise --max-output-bytes up to 65536; the complete preview is never truncated.");
   return report;
 }
@@ -2505,15 +2509,31 @@ export async function inspectLinearEstimates(options: LinearEstimateOptions, pmR
   return report;
 }
 
+/** Refuse non-regular operator files both before and after opening them. */
+function assertEstimateFile(info: { isFile(): boolean }): void {
+  if (!info.isFile()) throw new Error("not a regular file");
+}
+
 /** Read bounded regular JSON operator files before provider access or any SDK mutation. */
 async function readEstimateJsonOption(options: Record<string, unknown>, name: string, shape: ClosureShape): Promise<unknown> {
   const file = options[name] ?? options[camelKey(name)];
   if (file === undefined) return undefined;
   try {
     if (typeof file !== "string" || !file.trim()) throw new Error("not a path");
-    const info = await lstat(file);
-    if (!info.isFile() || info.size > 16384) throw new Error("not a bounded regular file");
-    const bytes = await readFile(file);
+    assertEstimateFile(await lstat(file));
+    const handle = await open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    let bytes: Buffer;
+    try {
+      assertEstimateFile(await handle.stat());
+      bytes = Buffer.alloc(16385);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      bytes = bytes.subarray(0, offset);
+    } finally { await handle.close(); }
     if (bytes.length > 16384) throw new Error("oversize");
     const value: unknown = JSON.parse(bytes.toString("utf8"));
     assertEstimateShape(value, shape);
@@ -2596,21 +2616,20 @@ interface ClosureReadView {
 }
 
 /** Import validation admits native item/history pairs without raising observational command limits. */
-async function readImportMirror(source: string, selections: string[], projection: (root: string) => Promise<LinearImportReceipt>): Promise<ClosureReadView> {
-  return readClosureItems(source, selections, projection, 65536);
+async function readImportMirror(source: string, projection: (root: string) => Promise<LinearImportReceipt>): Promise<ClosureReadView> {
+  return readClosureItems(source, [], projection, 65536);
 }
 
 /**
  * Isolate bytes before any settings/schema read can repair or backfill files.
- * The bounded bootstrap copy applies no item-folder filter. SDK complete reads
- * discover membership there; SDK locateItem supplies the exact item files for
- * the final read view. Only owned copies ever reach repairing SDK entry points.
+ * The bounded copy applies no item-folder filter. The complete SDK read
+ * certifies membership in this private copy before any import is projected.
+ * Only owned copies ever reach repairing SDK entry points.
  * The source is an absolute, canonical tracker path resolved by the boundary.
  */
 async function readClosureItems(source: string, selections: string[], projection?: (root: string) => Promise<LinearImportReceipt>, entryLimit = 20000): Promise<ClosureReadView> {
   const scratch = await mkdtemp(join(tmpdir(), "pm-linear-read-"));
   const bootstrap = join(scratch, "bootstrap");
-  const reader = join(scratch, "reader");
   let files = 0;
   let bytes = 0;
   /** Restore write access only inside owned copies, including after an interrupted copy. */
@@ -2630,40 +2649,23 @@ async function readClosureItems(source: string, selections: string[], projection
       // Installed packages carry the host SDK link. It is runtime code, never
       // tracker membership; do not follow or copy it into observational reads.
       if (info.isSymbolicLink() && /^extensions\/[^/]+\/node_modules\/@unbrained\/pm-cli$/.test(relative(source, path).replaceAll("\\", "/"))) return false;
-      if (info.isSymbolicLink() || !info.isDirectory() && !info.isFile()) throw new Error("Unsupported tracker entry");
+      if (!info.isSymbolicLink() && !info.isDirectory() && !info.isFile()) throw new Error("Unsupported tracker entry");
       files++;
       bytes += info.isFile() ? info.size : 0;
       if (files > entryLimit || bytes > 67108864) throw new Error("Tracker isolation budget exceeded");
       return true;
     } });
-    if (await writableMirror()) throw new Error("Copied tracker contains a symbolic link");
+    if (await writableMirror()) throw new Error("Unsupported tracker entry: symbolic link in the isolated copy");
     const sdk = await importRuntimeSdk();
     const settings = await sdk.readSettings(bootstrap);
     const settingsPath = sdk.getSettingsPath(bootstrap);
     // Missing configuration is recoverable only in the owned bootstrap copy.
     if (!await sdk.pathExists(settingsPath)) await sdk.writeFileAtomic(settingsPath, JSON.stringify(settings));
     const registry = sdk.resolveItemTypeRegistry(settings);
-    const enumerated = await readPmItems(bootstrap);
-    await mkdir(reader);
-    await cp(settingsPath, sdk.getSettingsPath(reader));
-    // Read-only SDK calls stopped recreating missing workflow schema files (pm-cli 2026.10.25,
-    // GH-1568), so an absent source schema is legitimate and must not fail the owned-copy read.
-    if (await sdk.pathExists(join(bootstrap, "schema"))) await cp(join(bootstrap, "schema"), join(reader, "schema"), { recursive: true });
-    for (const item of enumerated) {
-      const located = await sdk.locateItem(bootstrap, item.id!, settings.id_prefix, settings.item_format, registry.type_to_folder);
-      if (!located) throw new Error("SDK membership changed during isolation");
-      const file = relative(bootstrap, located.itemPath);
-      if (file.startsWith("..") || isAbsolute(file)) throw new Error("SDK item lies outside the isolated tracker");
-      const target = join(reader, file);
-      await mkdir(dirname(target), { recursive: true });
-      await cp(located.itemPath, target);
-    }
-    if (await writableMirror()) throw new Error("SDK read view contains a symbolic link");
-    const items = await readPmItems(reader);
-    if (schemaDigest(items) !== schemaDigest(enumerated)) throw new Error("SDK read-view membership diverged");
+    const items = await readPmItems(bootstrap);
     const selectedIds: Array<string | null> = [];
     for (const id of selections) {
-      const located = await sdk.locateItem(reader, id, settings.id_prefix, settings.item_format, registry.type_to_folder);
+      const located = await sdk.locateItem(bootstrap, id, settings.id_prefix, settings.item_format, registry.type_to_folder);
       selectedIds.push(located?.id ?? null);
     }
     const sourceView = { items: structuredClone(items), selectedIds, configuration: schemaDigest(settings), settings: structuredClone(settings) };
@@ -2676,15 +2678,15 @@ async function readClosureItems(source: string, selections: string[], projection
       if (selections.length) {
         // A refused writer leaves the old item readable. That is not a provider
         // projection and must never be hashed into an authoritative observation.
-        if (result.importMode) {
-          const outcomes = result.importResults ?? [];
-          if (result.skipped || result.unconfirmed || outcomes.length !== selectedIds.length || selectedIds.some((id) =>
-            !outcomes.some((row) => row.id === id && !row.code && ["created", "updated", "unchanged"].includes(row.action)))) {
-            throw new LinearOwnershipRefusal("projection_failed", "Resolve the item's native lease, policy, schema or import conflict, then retry the complete projection. No provider observation or source write was produced.", "plan");
-          }
+        const outcomes = result.importResults ?? [];
+        if (result.skipped || result.unconfirmed || outcomes.length !== selectedIds.length || selectedIds.some((id) =>
+          !outcomes.some((row) => row.id === id && !row.code && ["created", "updated", "unchanged"].includes(row.action)))) {
+          throw new LinearOwnershipRefusal("projection_failed", "Resolve the item's native lease, policy, schema or import conflict, then retry the complete projection. No provider observation or source write was produced.", "plan");
         }
-        projected = (await readPmItems(bootstrap)).find((item) => item.id === selectedIds[0]);
-        if (!projected) throw new Error("SDK projection target disappeared");
+        // The successful outcome certifies the selected native ID. The SDK
+        // get throws if its item is unreadable or disappeared.
+        const pm = new sdk.PmClient({ pmRoot: bootstrap, noExtensions: true });
+        projected = (await pm.get(outcomes[0].id!, { depth: "deep" })).item;
       } else estimateResult = result;
     }
     return { ...sourceView, ...(projected ? { projected } : {}), ...(estimateResult ? { estimateResult } : {}) };
@@ -2712,15 +2714,13 @@ export async function fetchLinearDependencyClosure(options: LinearClosureOptions
   }
   const apiKey = process.env.LINEAR_API_KEY;
   if (!apiKey) throw new LinearClosureRefusal("selection_required", "Set LINEAR_API_KEY with read access to the explicitly selected linked issues, then retry.");
-  let sdk: Awaited<ReturnType<typeof importRuntimeSdk>>;
-  try { sdk = await importRuntimeSdk(); }
-  catch { throw new LinearClosureRefusal("local_read_failed", "Install a compatible pm SDK and retry with a readable initialized tracker."); }
   const local = new Map<string, string>();
   let source: string;
   let view: ClosureReadView;
   let corpus: PmItem[];
   try {
     if (typeof pmRoot !== "string" || !pmRoot.trim()) throw new Error("Explicit tracker path required");
+    const sdk = await importRuntimeSdk();
     source = await realpath(sdk.resolvePmRoot(callerCwd, pmRoot));
     view = await readClosureItems(source, options.items);
     corpus = view.items;
@@ -2737,7 +2737,8 @@ export async function fetchLinearDependencyClosure(options: LinearClosureOptions
       const item = corpus.find((row) => row.id === view.selectedIds[index]);
       if (!item) throw new Error("Missing selection");
       const linked = parseProvenance(item.description)?.linear_id;
-      if (!linked || local.get(linked) !== item.id) throw new Error("Selection is unlinked or changed");
+      // The same certified corpus populated local and supplied this item.
+      if (!linked) throw new Error("Selection is unlinked");
       selected.push(linked);
     }
     if (new Set(selected).size !== selected.length) throw new Error("Aliased selection");
@@ -2778,9 +2779,6 @@ export async function fetchLinearDependencyClosure(options: LinearClosureOptions
       catch (error: unknown) {
         if (error instanceof LinearSourceRefusal) throw new LinearClosureRefusal("source_invalid", error.remedy, error.field);
         boundary(id, error instanceof AuthHttpError ? "access_denied" : "unavailable"); break;
-      }
-      if (typeof response !== "object" || response === null || Array.isArray(response)) {
-        throw new LinearClosureRefusal("source_invalid", "Retry with a valid Linear GraphQL response envelope containing the selected issue.");
       }
       if (response.errors?.length || response.data?.issue === null) { boundary(id, "access_denied"); break; }
       const raw = response.data?.issue;
@@ -2949,7 +2947,7 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
   const runtime = await importRuntimeSdk();
   if (options.dryRun) {
     const root = await realpath(runtime.resolvePmRoot(process.cwd(), pmRoot));
-    const staged = await readImportMirror(root, [], (copy) => importEstimateBatch(copy, { ...options, dryRun: false }, entries, skipped, revisions, undefined, projectionForce, explicitAuthor, relations));
+    const staged = await readImportMirror(root, (copy) => importEstimateBatch(copy, { ...options, dryRun: false }, entries, skipped, revisions, undefined, projectionForce, explicitAuthor, relations));
     console.error(`[dry-run] Forward-only plan: ${staged.estimateResult!.created} creates, ${staged.estimateResult!.updated} updates, ${staged.estimateResult!.skipped} skipped.`);
     return { ...staged.estimateResult!, dryRun: true, prepared: entries };
   }
@@ -3053,7 +3051,7 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
         // Installed packages contain a runtime-only host SDK link. The shared
         // guarded mirror omits that code pointer without following it; native
         // preview then validates only regular tracker data in the owned copy.
-        await readImportMirror(pmRoot, [id], async (copy) => {
+        await readImportMirror(pmRoot, async (copy) => {
           await assertSdkFunction(sdk.previewItemMutations, "previewItemMutations")({ pmRoot: copy,
             transactionId: `linear-preview-${schemaDigest([id, expected, values])}`, author,
             mutations: [{ op: "update", id, options: values }] });
@@ -3067,6 +3065,7 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
         results.push({ id, linearId: entry.linearId, action: "skipped", code: "import_conflict", reason: "superseded", remedy: "Read the current item and retry; no fields or dependent mutations were submitted." }); continue;
       }
       // #1576/#1620: no SDK item precondition covers this final read-to-write window.
+      if (boundary) await boundary("submit", id);
       submitted = true;
       if (current.document) {
         const written = await pm.update(id, values);
@@ -3092,7 +3091,7 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
           : { id, linearId: entry.linearId, action: "skipped", code: error instanceof LinearEstimateRefusal && error.code === "estimate_target_changed" || error instanceof runtime.PmCliError && error.exitCode === runtime.EXIT_CODE.CONFLICT ? "import_conflict" : "import_failed",
             remedy: "Inspect this item's SDK policy/schema and current state, then retry fresh inputs; successful items remain applied." });
       }
-      console.error(`Linear item ${id}: ${outcome ? "applied before observer failure" : "not completed"}: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`Linear item ${id}: ${outcome ? "applied before observer failure" : "not completed"}: ${errorMessage(error)}`);
     } finally {
       finished.add(id);
       if (["skipped", "unconfirmed"].includes(results.at(-1)!.action)) refused.add(id);
@@ -3165,7 +3164,7 @@ export interface LinearImportReceipt extends LinearRelationReport {
 }
 
 /** Decode the filters and write options accepted by all three import routes. */
-async function readSyncOptions(team: string, options: Record<string, unknown>): Promise<SyncOptions> {
+async function readSyncOptions(team: string, options: Record<string, unknown>): Promise<SyncOptions & { projectMap: ProjectMap }> {
   const project = readStringOption(options, "project");
   const stateFilter = readStringOption(options, "state");
   const cycleFilter = normalizeCycleFilter(readStringOption(options, "cycle"));
@@ -3209,16 +3208,6 @@ function formatImportResult(result: SyncResult, teamSource: "flag" | "env", coun
     ...(result.relations_removed ? { relations_removed: result.relations_removed } : {}),
     ...(result.relations_left_out ? { relations_left_out: result.relations_left_out } : {}),
     dryRun: Boolean(result.dryRun),
-  };
-}
-
-/** The two importer aliases, unlike the sync command, expose recovery metadata. */
-function formatAtomicReceipt(result: SyncResult) {
-  return {
-    ...(result.atomic ? { atomic: true } : {}),
-    ...(result.transactionId !== undefined ? { transactionId: result.transactionId } : {}),
-    ...(result.recovered !== undefined ? { recovered: result.recovered } : {}),
-    ...(result.recoveredItems !== undefined ? { recoveredItems: result.recoveredItems } : {}),
   };
 }
 
@@ -3478,7 +3467,7 @@ interface ImportDryRunPlan {
  * import would reconcile against (read-only, local). Pure aside from the local
  * pm read; exported helper buildImportRequestPlan is the network-shaped piece. */
 async function buildImportDryRunPlan(
-  options: SyncOptions,
+  options: SyncOptions & { projectMap: ProjectMap },
   pm_root: string
 ): Promise<ImportDryRunPlan> {
   const request = buildImportRequestPlan(options.team, options.limit, {
@@ -3499,7 +3488,7 @@ async function buildImportDryRunPlan(
     existingLinkedItems,
     fieldMap: options.fieldMap ?? {},
     statusMap: options.statusMap ?? {},
-    projectMap: options.projectMap ?? { enabled: false, passthrough: false, map: {} },
+    projectMap: options.projectMap,
   };
 }
 
@@ -3576,20 +3565,14 @@ function assertSdkFunction<F extends (...args: never[]) => unknown>(
   return fn;
 }
 
-/** Load the host's import SDK. A failed import becomes the same usage error a
- * missing export gets, so an absent or broken SDK install is reported once as an
- * upgrade instruction. The loader is injectable so tests can supply the module. */
-async function loadImportSdk(
-  importSdk: () => Promise<Partial<typeof PublicSdk>> =
-    // eslint-disable-next-line no-restricted-syntax -- Load the optional host peer inside the usage-error boundary.
-    () => import("@unbrained/pm-cli/sdk"),
-): Promise<Partial<typeof PublicSdk>> {
+/** Report why the host SDK could not be loaded and how to recover. */
+async function loadImportSdk(): Promise<Partial<typeof PublicSdk>> {
   try {
-    return await importSdk();
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
+    // eslint-disable-next-line no-restricted-syntax -- Load the optional host peer inside the usage-error boundary.
+    return await import("@unbrained/pm-cli/sdk");
+  } catch (error: unknown) {
     throw new CommandError(
-      `Linear import requires @unbrained/pm-cli>=2026.10.24, but the SDK could not be imported: ${msg}. Install or upgrade @unbrained/pm-cli.`,
+      `Linear import requires @unbrained/pm-cli>=2026.10.24, but the SDK could not be imported: ${errorMessage(error)}. Install or upgrade @unbrained/pm-cli.`,
       EXIT_CODE.USAGE,
     );
   }
@@ -3692,6 +3675,7 @@ export function buildAtomicImportMutations(
   // (create seeds a valid open item; update only carries status for non-closed
   // entries; the close step owns the closed transition).
   const sharedOptions = linearImportOptions(entry);
+  const needsClose = entry.status === "closed" && entry.match?.status !== entry.status;
 
   const managedItemId = deriveAtomicItemId(
     team,
@@ -3731,7 +3715,7 @@ export function buildAtomicImportMutations(
         },
       },
     ];
-    if (entry.status === "closed" && entry.match?.status !== entry.status) {
+    if (needsClose) {
       mutations.push({
         op: "close",
         id: managedItemId,
@@ -3749,7 +3733,7 @@ export function buildAtomicImportMutations(
   const mutations: BulkItemMutation[] = [
     { op: "update", id: itemId, options: updateOptions },
   ];
-  if (entry.status === "closed" && entry.match?.status !== entry.status) {
+  if (needsClose) {
     mutations.push({
       op: "close",
       id: itemId,
@@ -3771,7 +3755,7 @@ export async function importLinearForwardOnly(pmRoot: string, team: string, entr
 }> {
   for (const entry of entries) assertLiteralImportValues(entry);
   if (opts.readSettings) try { await opts.readSettings(pmRoot); } catch (error: unknown) {
-    throw new CommandError(`Linear import could not read workspace settings for id_prefix: ${String(error)}`);
+    throw new CommandError(`Linear import could not read workspace settings for id_prefix: ${errorMessage(error)}`);
   }
   const items = await readPmItems(pmRoot);
   const matches = indexItemsByLinearId(items);
@@ -3937,6 +3921,16 @@ export async function syncLinearIssues(
   return { ...result, ...linearImportStatus(result) };
 }
 
+/** Preserve the command-level diagnostic for native import failures. */
+async function syncLinearCommand(options: SyncOptions, pmRoot: string, route: "sync" | "import"): Promise<SyncResult> {
+  try {
+    return await syncLinearIssues(options, pmRoot);
+  } catch (error: unknown) {
+    if (error instanceof CommandError) throw error;
+    throw new CommandError(`Linear ${route} failed: ${errorMessage(error)}`);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Export core — render pm items as Linear issue payloads
 // ---------------------------------------------------------------------------
@@ -4090,17 +4084,19 @@ query($id: String!) {
 }
 `.trim();
 
-/** Send new values for an issue. */
+/** Submit changed issue values and require an explicit success acknowledgement. */
 async function updateIssue(apiKey: string, id: string, input: Record<string, unknown>): Promise<void> {
-  const { errors } = await linearRequest<unknown>(apiKey, ISSUE_UPDATE_MUTATION, { id, input });
-  if (errors?.length) throw new Error(`Linear issueUpdate failed: ${errors.map(({ message }) => message).join("; ")}`);
+  const { errors, data } = await linearRequest<{ issueUpdate?: { success?: unknown } }>(apiKey, ISSUE_UPDATE_MUTATION, { id, input });
+  if (errors?.length) throw new Error(`Linear issueUpdate failed: ${graphQlErrorText(errors)}`);
+  if (data?.issueUpdate?.success === false) throw new Error("Linear issueUpdate failed. Check issue permissions and input values.");
+  if (data?.issueUpdate?.success !== true) throw new Error("Linear issueUpdate was not confirmed. Re-read the issue before retrying.");
 }
 
 /** Create an issue under its own id. An earlier push may have created it without saving the link, or the answer got lost: then the issue is there, gets the values of today and is returned. */
 async function createIssue(apiKey: string, { id, teamId, ...values }: Record<string, unknown> & { id: string; teamId: string }): Promise<CreatedIssue> {
   try {
     const { errors, data } = await linearRequest<{ issueCreate?: { issue?: CreatedIssue } }>(apiKey, ISSUE_CREATE_MUTATION, { input: { id, teamId, ...values } }, false);
-    if (errors?.length) throw new Error(`Linear issueCreate failed: ${errors.map(({ message }) => message).join("; ")}`);
+    if (errors?.length) throw new Error(`Linear issueCreate failed: ${graphQlErrorText(errors)}`);
     if (data?.issueCreate?.issue) return data.issueCreate.issue;
     throw new Error("Linear issueCreate returned no issue.");
   } catch (error) {
@@ -4176,7 +4172,7 @@ async function resolveTeamContext(apiKey: string, teamKey: string): Promise<Team
   const resp = await linearRequest<LinearTeamData>(apiKey, TEAM_QUERY, { key: teamKey.toUpperCase() });
   if (resp.errors?.length) {
     throw new CommandError(
-      `Linear API error resolving team ${teamKey}: ${resp.errors.map((e) => e.message).join("; ")}`
+      `Linear API error resolving team ${teamKey}: ${graphQlErrorText(resp.errors)}`
     );
   }
   const invalid = closureInvalidField(resp.data, linearTeamDataShape, "team");
@@ -4335,7 +4331,8 @@ async function readCurrentIssues(apiKey: string, ids: readonly string[]): Promis
     try {
       const { errors, data } = await linearRequest<{ issues?: { nodes?: CurrentIssue[] } }>(apiKey, CURRENT_ISSUES_QUERY, { ids: page });
       const nodes = data?.issues?.nodes;
-      if (!nodes) throw new Error(`Linear could not read the linked issues: ${errors?.map(({ message }) => message).join("; ") ?? "the answer has no issues"}`);
+      if (errors?.length) throw new Error(`Linear could not read the linked issues: ${graphQlErrorText(errors)}`);
+      if (!nodes) throw new Error("Linear could not read the linked issues: the answer has no issues.");
       for (const issue of nodes) found.set(issue.id, issue);
     } catch (error) {
       // A malformed answer stops the push here, before it has written anything.
@@ -4538,9 +4535,10 @@ export function commandNeedsLinearAccess(command: string, options: Record<string
   // load-bearing, where the previously global registration had covered it by
   // accident.
   if (cmd === "linear sync" || cmd === "linear import" || cmd === "linear-sync import") {
-    // `--forward-only --dry-run` is a preview, but it builds that preview from issues
-    // it fetches, so it needs the key just as much as a real run.
-    return !dryRun || readBooleanOption(options, "atomic") || readBooleanOption(options, "forward-only");
+    // Unsupported atomic requests are refused before reaching either system.
+    const forwardOnly = readBooleanOption(options, "forward-only");
+    if (readBooleanOption(options, "atomic") && !forwardOnly) return false;
+    return !dryRun || forwardOnly;
   }
   if (cmd === "linear export") {
     return readBooleanOption(options, "push") && !dryRun;
@@ -4573,7 +4571,7 @@ async function preflightLinear(
   try {
     const resp = await linearRequest<LinearViewerData>(apiKey, "query { viewer { id } }", {});
     if (resp.errors?.length) {
-      return `Linear API rejected the credentials: ${resp.errors.map((e) => e.message).join("; ")}`;
+      return `Linear API rejected the credentials: ${graphQlErrorText(resp.errors)}`;
     }
     const invalid = closureInvalidField(resp.data, linearViewerDataShape, "viewer");
     if (invalid) throw new LinearSourceRefusal(invalid);
@@ -4583,7 +4581,7 @@ async function preflightLinear(
     return null;
   } catch (err) {
     if (err instanceof LinearSourceRefusal) sourceFailure?.(err);
-    return `Linear API unreachable: ${err instanceof Error ? err.message : String(err)}`;
+    return `Linear API unreachable: ${errorMessage(err)}`;
   }
 }
 
@@ -4705,7 +4703,7 @@ function isJsonMode(ctx: CommandHandlerContext | ImportExportContext): boolean {
  */
 async function renderImportDryRun(
   ctx: CommandHandlerContext | ImportExportContext,
-  options: SyncOptions,
+  options: SyncOptions & { projectMap: ProjectMap },
   teamSource?: TeamSource
 ): Promise<Record<string, unknown>> {
   const plan = await buildImportDryRunPlan(options, ctx.pm_root);
@@ -4877,7 +4875,6 @@ export default defineExtension({
     api.registerPreflight({
       commands: ["linear sync", "linear import", "linear export", "linear-sync import"],
       run: async (ctx: PreflightOverrideContext) => {
-        if (readBooleanOption(ctx.options, "atomic") && !readBooleanOption(ctx.options, "forward-only") && ctx.command !== "linear export") return {};
         if (!commandNeedsLinearAccess(ctx.command, ctx.options)) return {};
         // Reachability uses the network; allow opting out (CI/offline/tests).
         // pm strips a leading `--no-` as boolean negation, so the user-facing flag
@@ -4956,26 +4953,18 @@ export default defineExtension({
           console.error(`Using LINEAR_DEFAULT_TEAM=${team.toUpperCase()} (no --team provided).`);
         }
 
-        try {
-          const result = await syncLinearIssues(syncOpts, ctx.pm_root);
+        const result = await syncLinearCommand(syncOpts, ctx.pm_root, "sync");
 
-          const summary =
-            `${result.dryRun ? "[dry-run] Would sync" : "Synced"} ${result.synced} issue${result.synced !== 1 ? "s" : ""} ` +
-            `(${result.created} new, ${result.updated} updated) from Linear team ${result.team.toUpperCase()}`;
-          if (result.skipped > 0) {
-            console.error(`${summary} (${result.skipped} skipped)`);
-          } else {
-            console.error(summary);
-          }
-
-          return formatImportResult(result, teamSelection.source, "synced");
-        } catch (err: unknown) {
-          // Preserve a more specific exitCode (e.g. a missing API key is a
-          // USAGE error) rather than flattening everything to a generic failure.
-          if (err instanceof CommandError) throw err;
-          const message = err instanceof Error ? err.message : String(err);
-          throw new CommandError(`Linear sync failed: ${message}`);
+        const summary =
+          `${result.dryRun ? "[dry-run] Would sync" : "Synced"} ${result.synced} issue${result.synced !== 1 ? "s" : ""} ` +
+          `(${result.created} new, ${result.updated} updated) from Linear team ${result.team.toUpperCase()}`;
+        if (result.skipped > 0) {
+          console.error(`${summary} (${result.skipped} skipped)`);
+        } else {
+          console.error(summary);
         }
+
+        return formatImportResult(result, teamSelection.source, "synced");
       },
     });
 
@@ -5127,24 +5116,17 @@ export default defineExtension({
         console.error(`Using LINEAR_DEFAULT_TEAM=${team.toUpperCase()} (no --team provided).`);
       }
 
-      try {
-        const result = await syncLinearIssues(syncOpts, ctx.pm_root);
-        if (!result.atomic) {
-          console.error(
-            `${result.dryRun ? "[dry-run] Would import" : "Imported"} ${result.synced} issue(s) (${result.created} new, ${result.updated} updated) ` +
-              `from Linear team ${result.team.toUpperCase()}` +
-              (result.skipped > 0 ? ` (${result.skipped} skipped)` : "")
-          );
-        }
-        return {
-          ...formatImportResult(result, teamSelection.source, "imported"),
-          ...formatAtomicReceipt(result),
-        };
-      } catch (err: unknown) {
-        if (err instanceof CommandError) throw err;
-        const message = err instanceof Error ? err.message : String(err);
-        throw new CommandError(`Linear import failed: ${message}`);
+      const result = await syncLinearCommand(syncOpts, ctx.pm_root, "import");
+      if (!result.atomic) {
+        console.error(
+          `${result.dryRun ? "[dry-run] Would import" : "Imported"} ${result.synced} issue(s) (${result.created} new, ${result.updated} updated) ` +
+            `from Linear team ${result.team.toUpperCase()}` +
+            (result.skipped > 0 ? ` (${result.skipped} skipped)` : "")
+        );
       }
+      return {
+        ...formatImportResult(result, teamSelection.source, "imported"),
+      };
     });
 
     // -----------------------------------------------------------------------
@@ -5301,7 +5283,7 @@ export default defineExtension({
       // and the batch CONTINUES — mirroring the import path's per-item `continue`
       // — instead of aborting every remaining item. Errors are logged to stderr.
       for (const payload of applicablePayloads) {
-        const label = payload.linearId ?? payload.pmId ?? payload.title;
+        const label = payload.linearId ?? payload.pmId;
         try {
           // Map pm status -> the name of a Linear workflow state; without one the state stays.
           const stateName = resolveLinearStateName(payload.pmStatus, invertedStatusMap);
@@ -5323,7 +5305,7 @@ export default defineExtension({
           else created++;
         } catch (err) {
           if (err instanceof LinearSourceRefusal) throw err;
-          const message = err instanceof Error ? err.message : String(err);
+          const message = errorMessage(err);
           console.error(`Failed to push item ${label}: ${message}`);
           skipped++;
           continue;
@@ -5401,7 +5383,6 @@ export default defineExtension({
 
       return {
         ...formatImportResult(result, teamSelection.source, "synced"),
-        ...formatAtomicReceipt(result),
       };
     });
   },

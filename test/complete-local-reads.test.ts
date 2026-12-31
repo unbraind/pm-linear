@@ -227,3 +227,37 @@ test("missing resolvable SDK produces a recovery hint on a standalone installed 
   assert.match(run.stdout, /CommandError: Complete local item read refused/);
   assert.match(run.stdout, /Upgrade @unbrained\/pm-cli to >=2026.10.24/);
 });
+
+test("import reports unavailable SDK entry points after a real complete tracker read", async (t) => {
+  const { root, pm } = await tracker(t);
+  await pm.create({ title: "Existing link", description: "[linear] linear_id=remote", createMode: "progressive" });
+  const entry = new URL("../index.ts", import.meta.url).href;
+  const script = `
+    import { registerHooks } from "node:module";
+    import { pathToFileURL } from "node:url";
+    const [entry, root, fault] = process.argv.slice(1);
+    registerHooks({ resolve(specifier, context, next) {
+      if (specifier === "@unbrained/pm-cli/sdk" && context.parentURL === entry) {
+        if (fault === "missing") return { url: pathToFileURL(root + "/unavailable-sdk.js").href, shortCircuit: true };
+        return next("@unbrained/pm-cli/sdk/runtime", context);
+      }
+      return next(specifier, context);
+    } });
+    const { syncLinearIssues } = await import(entry);
+    try { await syncLinearIssues({ team: "ENG", limit: 1 }, root, { fetchIssues: async () => [] }); }
+    catch (error) { console.log(JSON.stringify({ exit: error.exitCode, message: error.message })); }
+  `;
+  for (const [fault, diagnostic] of [
+    ["missing", /SDK could not be imported: (?:ENOENT|Cannot find module).*unavailable-sdk\.js.*Install or upgrade/],
+    ["incomplete", /does not export readHistoryEntries.*Upgrade/],
+  ] as const) {
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", script, entry, root, fault], {
+      encoding: "utf8", env: { HOME: root, XDG_CONFIG_HOME: root, PM_TELEMETRY_DISABLED: "1", PM_SENTRY_DISABLED: "1" },
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const result = JSON.parse(run.stdout) as { exit: number; message: string };
+    assert.equal(result.exit, 2);
+    assert.match(result.message, diagnostic);
+  }
+  assert.equal((await pm.listAllComplete()).count, 1);
+});

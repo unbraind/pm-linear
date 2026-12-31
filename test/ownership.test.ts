@@ -30,6 +30,7 @@ import {
   readSettings,
 } from "@unbrained/pm-cli/sdk";
 import {
+  CommandError,
   buildItemPlan,
   itemToLinearPayload,
   linearEstimateScaleRevision,
@@ -457,6 +458,11 @@ test("installed host SDK links are excluded from isolated data reads without fol
   assert.equal((await previewLinearOwnership(options, root)).ok, true);
   await symlink(join(root, "settings.json"), join(root, "tasks/foreign.toon"));
   await assert.rejects(previewLinearOwnership(options, root), refused("local_read_failed"));
+  await rm(join(root, "tasks/foreign.toon"));
+  const attachments = join(root, "attachments");
+  await mkdir(attachments);
+  await symlink(join(root, "settings.json"), join(attachments, "foreign"));
+  await assert.rejects(previewLinearOwnership(options, root), refused("local_read_failed"));
 });
 
 
@@ -684,7 +690,7 @@ test("review class: preflight source refusals survive host dispatch without losi
     { code: "unknown_option", message: /__linear_preflight_error/ },
   );
 
-  const run = await installLinearCli(root);
+  const run = await installLinearCli(root, new URL("../index.ts", import.meta.url));
   const requestCount = state.requests.length;
   await assert.rejects(
     run(["linear", "sync", "--team", "ENG", "--json"], {
@@ -895,6 +901,26 @@ test("every simulated import route preserves dry-run receipts and durable source
   assert.ok(options.item);
 });
 
+test("sync and import preserve a command diagnostic for mirror policy failures", async (t) => {
+  const { root, state } = await fixture(t);
+  const marker = join(root, "unsupported-link");
+  await symlink(join(root, "settings.json"), marker);
+  const harness = await activateLinearHarness();
+  const options = { team: "ENG", forwardOnly: true, dryRun: true };
+  for (const route of ["sync", "import"]) {
+    const run = route === "sync"
+      ? () => harness.runCommand({ command: "linear sync", pmRoot: root, options, global: { json: true } })
+      : () => harness.runImporter({ importer: "linear", pmRoot: root, options, global: { json: true } });
+    await assert.rejects(run, (error: unknown) => {
+      assert.ok(error instanceof CommandError);
+      assert.equal(error.exitCode, 1);
+      assert.match(error.message, new RegExp(`^Linear ${route} failed: Unsupported tracker entry`));
+      return true;
+    });
+  }
+  assert.ok(state.requests.some((query) => query.includes("issues(")));
+});
+
 test("read-only tracker projections write only in writable owned mirrors", async (t) => {
   const { root, state, options } = await fixture(t);
   const base = (await previewLinearOwnership(options, root)).observation;
@@ -915,4 +941,29 @@ test("read-only tracker projections write only in writable owned mirrors", async
     await chmod(root, 0o700);
     for (const entry of entries) await chmod(join(entry.parentPath, entry.name), entry.isDirectory() ? 0o700 : 0o600);
   }
+});
+
+test("ownership refuses unreadable projection and verification snapshots without reporting a plan", async (t) => {
+  const { root, state, options } = await fixture(t);
+  const unreadable = join(root, "tasks", "unreadable.toon");
+  for (const [request, code] of [[1, "invalid_input"], [2, "local_read_failed"]] as const) {
+    let count = 0;
+    state.onRead = async () => {
+      if (++count === request) await symlink(join(root, "settings.json"), unreadable);
+    };
+    try {
+      await assert.rejects(previewLinearOwnership(options, root), refused(code));
+      assert.equal(count, request);
+    } finally { await rm(unreadable, { force: true }); }
+  }
+  state.onRead = undefined;
+  assert.equal((await previewLinearOwnership(options, root)).ok, true);
+});
+
+test("ownership refuses an alias that expands beyond the observation ID domain", async (t) => {
+  const { root, pm, options } = await fixture(t);
+  await pm.delete(options.item, { reason: "Replace the synthetic selection" });
+  const alias = "x".repeat(125);
+  await pm.create({ id: alias, title: "Long linked item", description: buildItemPlan(issue(), {}).description, createMode: "progressive" });
+  await assert.rejects(previewLinearOwnership({ item: alias }, root), refused("source_invalid"));
 });

@@ -10,10 +10,10 @@ import { isMainInvocation } from "../scripts/script-launcher.ts";
 const testFiles = ["test/import-isolation-budget.test.ts"];
 
 const mutants = [
-  { name: "import mirror reuses the observational entry limit", before: 'return readClosureItems(source, selections, projection, 65536);', after: 'return readClosureItems(source, selections, projection, 20000);' },
+  { name: "import mirror reuses the observational entry limit", before: 'return readClosureItems(source, [], projection, 65536);', after: 'return readClosureItems(source, [], projection, 20000);' },
   { name: "observational default is accidentally widened", before: 'entryLimit = 20000', after: 'entryLimit = 65536' },
-  { name: "dry-run bypasses the shared import mirror policy", before: 'const staged = await readImportMirror(root, [],', after: 'const staged = await readClosureItems(root, [],' },
-  { name: "native close validation bypasses the shared import mirror policy", before: 'await readImportMirror(pmRoot, [id], async (copy) => {', after: 'await readClosureItems(pmRoot, [id], async (copy) => {' },
+  { name: "dry-run bypasses the shared import mirror policy", before: 'const staged = await readImportMirror(root,', after: 'const staged = await readClosureItems(root, [],' },
+  { name: "native close validation bypasses the shared import mirror policy", before: 'await readImportMirror(pmRoot, async (copy) => {', after: 'await readClosureItems(pmRoot, [], async (copy) => {' },
 ];
 
 /** Mutations and their test selectors, shared with the proof catalog. */

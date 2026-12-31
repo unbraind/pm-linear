@@ -156,3 +156,15 @@ test("an installer killed by a signal fails the install instead of reporting suc
   const result = prepare(checkout("killed", "pinned"), stubPm("killed", 0, "kill -9 $PPID"));
   assert.equal(result.status, 1, result.stderr);
 });
+
+for (const command of ["pack", "publish"]) {
+  test(`npm ${command} skips merge-driver registration`, () => {
+    const directory = checkout(`artifact-${command}`, "stale");
+    const result = spawnSync(process.execPath, [launcher], {
+      cwd: directory, encoding: "utf8", env: cliFixtureEnv({ npm_command: command }),
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, `npm ${command}: skipping merge-driver install during artifact creation\n`);
+    assert.deepEqual(registeredDrivers(directory), []);
+  });
+}

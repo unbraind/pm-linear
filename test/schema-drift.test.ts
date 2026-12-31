@@ -391,3 +391,16 @@ console.log(JSON.stringify({ locale: new Intl.Collator().resolvedOptions().local
   assert.deepEqual(reports[0].report, reports[1].report);
   assert.deepEqual(await durable(root), before);
 });
+
+test("metadata pagination refuses a provider that never finishes within the page budget", async (t) => {
+  const { root, state, requests } = await fixture(t);
+  state.onRequest = () => {
+    if (requests.length > 1000) { state.status = 401; return; }
+    const data = metadata();
+    data.issueLabels.nodes = [{ id: `label-${requests.length}`, name: "One more label" }];
+    data.issueLabels.pageInfo = { hasNextPage: true, endCursor: `cursor-${requests.length}` };
+    state.data = data;
+  };
+  await assert.rejects(negotiateLinearSchema({ team: "ENG" }, root), refusal("metadata_incomplete"));
+  assert.equal(requests.length, 1000);
+});

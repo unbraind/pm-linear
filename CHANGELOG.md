@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Removed
+
+- Test or remove the code that no test process ran ([pm-linear-raw-coverage-gaps](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-raw-coverage-gaps.toon))
+
 ### Other
 
 - Run the Bun gate of CI Deep at quick depth ([pm-linear-quick-bun-gate](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/tasks/pm-linear-quick-bun-gate.toon))

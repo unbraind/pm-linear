@@ -36,7 +36,7 @@ import { installLinearCli } from "./support/installed-cli.ts";
 
 import type { PreflightOverrideContext } from "@unbrained/pm-cli/sdk/authoring";
 
-import { CommandError, resolveRequestTimeoutMs, LinearSchemaRefusal, syncLinearIssues, type SyncOptions } from "../index.ts";
+import { CommandError, resolveLinearEndpoint, resolveRequestTimeoutMs, LinearSchemaRefusal, syncLinearIssues, type SyncOptions } from "../index.ts";
 
 
 /**
@@ -408,6 +408,12 @@ test("bare HTTP and HTTPS endpoint defaults fail through the real diagnostic pat
   }
 });
 
+test("the default endpoint resolves to Linear HTTPS without opening a connection", async () => {
+  await withEnv({ LINEAR_API_BASE_URL: undefined }, async () => {
+    assert.deepEqual(resolveLinearEndpoint(), { hostname: "api.linear.app", port: 443, path: "/graphql", useTls: true });
+  });
+});
+
 test("a 401 auth failure is non-retriable and yields a USAGE CommandError", async (t) => {
   const server = await startLinearServer(() => ({ status: 401, body: "{}" }));
   const root = managedWorkspace(t, "pm-linear-net-", server);
@@ -524,10 +530,10 @@ function pushRead(query: string | undefined, variables?: unknown): LinearRespons
   return query?.includes("issue(id:") ? { body: JSON.stringify({ data: { issue: null } }) } : undefined;
 }
 
-/** A successful issueCreate/issueUpdate mutation response. */
+/** Successful mutation acknowledgements for create and update test responses. */
 function mutationOk(identifier: string): string {
   return JSON.stringify({
-    data: { issueCreate: { success: true, issue: { id: `lin-${identifier}`, identifier, url: `https://linear.app/issue/${identifier}` } } },
+    data: { issueUpdate: { success: true }, issueCreate: { success: true, issue: { id: `lin-${identifier}`, identifier, url: `https://linear.app/issue/${identifier}` } } },
   });
 }
 
@@ -726,6 +732,8 @@ test("export --push resolves a cycle tag to a concrete cycleId on the create inp
 });
 
 test("export --push isolates a per-item mutation failure and continues the batch", async (t) => {
+  const messages: string[] = [];
+  t.mock.method(console, "error", (message: string) => { messages.push(message); });
   let mutations = 0, failedRows = 2, issues = 0;
   const server = await startLinearServer(({ query, variables }) => {
     const read = pushRead(query, variables);
@@ -751,6 +759,7 @@ test("export --push isolates a per-item mutation failure and continues the batch
       assert.equal(mutations, 2, "both items attempted despite earlier failure");
     }
   });
+  assert.match(messages.join("\n"), /Linear issueCreate failed: boom/);
 });
 
 test("identity export class: duplicate native provenance is retained for reads but never becomes a mutation plan or push", async (t) => {
@@ -820,7 +829,7 @@ test("the preflight override injects a USAGE sentinel when LINEAR_API_KEY is mis
       dispatch.command("linear sync", { team: "ENG", ...opts }),
       { code: "unknown_option", message: /__linear_preflight_error/ },
     );
-    const run = await installLinearCli(root);
+    const run = await installLinearCli(root, new URL("../index.ts", import.meta.url));
     const home = path.join(root, "test-home");
     assertNoCliTelemetry(home, "package install");
     for (const format of [[], ["--json"]]) {
@@ -923,3 +932,44 @@ for (const [title, viewer, json, errors] of [
     });
   });
 }
+
+test("a linked export requires a positive update acknowledgement and reports the provider reason", async (t) => {
+  const cases = [
+    { data: {} },
+    { data: { issueUpdate: { success: "true" } } },
+    { data: { issueUpdate: { success: false } } },
+    { errors: [{ message: "Missing write permission" }] },
+    { data: { issueUpdate: { success: true } } },
+  ];
+  let count = 0;
+  const server = await startLinearServer(({ query, variables }) => pushRead(query, variables) ?? {
+    body: JSON.stringify(cases[count++]),
+  });
+  const { root, dispatch } = await networkWorkspace(t, server);
+  createWorkspaceItem(root, "Change this title", [
+    "--description", "[linear] linear_id=remote-update linear_url=https://linear.app/ENG-1",
+  ]);
+  const messages: string[] = [];
+  t.mock.method(console, "error", (message: string) => { messages.push(message); });
+  await withLinearEnv(server.url, async () => {
+    for (const [index] of cases.entries()) {
+      const confirmed = index === cases.length - 1;
+      const offset = messages.length;
+      const response = await dispatch.exporter({ team: "ENG", push: true }, true);
+      assertReceiptFields(response.result, { updated: Number(confirmed), skipped: Number(!confirmed), success: confirmed });
+      assert.equal(response.exitCode ?? 0, confirmed ? 0 : 1);
+      const diagnostic = messages.slice(offset).join("\n");
+      if (index < 2) assert.match(diagnostic, /was not confirmed/);
+      if (index === 2) assert.match(diagnostic, /issueUpdate failed\. Check issue permissions/);
+      if (index === 3) assert.match(diagnostic, /issueUpdate failed: Missing write permission/);
+    }
+  });
+  assert.equal(count, cases.length);
+});
+
+test("preview renders the default priority when the mapping omits it", async (t) => {
+  const { root, dispatch } = await networkWorkspace(t);
+  createWorkspaceItem(root, "Preview priority", ["--priority", "1"]);
+  const response = await dispatch.exporter({ map: "priority=ignore" }, true);
+  assert.equal((response.result as { payloads: { priority: number }[] }).payloads[0].priority, 0);
+});
