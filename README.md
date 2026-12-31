@@ -56,7 +56,7 @@ this package on an earlier SDK.
 
 ### 2. Set the environment variable
 
-```bash
+```text
 export LINEAR_API_KEY=<linear-api-key>
 ```
 
@@ -187,35 +187,31 @@ gain one more tag for their Linear project. It mirrors `--status-map`.
 | `"Mobile App=mobile,Web=web"` | Remap — tag matched projects with the mapped value; an unmatched project falls back to its own name |
 | `"Legacy=ignore"` | Suppress tagging for that specific project |
 
-```bash
-# Tag every imported item with its Linear project name
+```text
 pm linear sync --team ENG --project-map
 
-# Map project names to short tags
 pm linear sync --team ENG --project-map "Mobile App=mobile,Web=web"
 ```
 
 #### Examples
 
-```bash
-# Sync all open issues from the ENG team
+```text
 pm linear sync --team ENG
 
-# Only sync issues currently In Progress
 pm linear sync --team ENG --state "In Progress" --cycle "Sprint 7"
 
-# Restrict to a single Linear project
 pm linear sync --team ENG --project "Q3 Roadmap"
 
-# Custom status mapping (Linear state name -> pm status)
 pm linear sync --team ENG --status-map "In Review=in_progress,Backlog=open"
 
-# Sync up to 200 issues from the BACKEND team
 pm linear sync --team BACKEND --limit 200
 
-# Preview what would be synced (no writes)
 pm linear sync --team ENG --dry-run
 ```
+
+| Example | Behavior |
+| --- | --- |
+| `pm linear sync --team ENG` | Fetches up to 100 issues from the team by default, across all states. |
 
 ---
 
@@ -226,7 +222,7 @@ GraphQL API and creates pm items. Accepts the same `--team`, `--project`, `--sta
 `--assignee`, `--label`, `--updated-since`, `--status-map`, `--map`, `--project-map`,
 `--limit`, `--dry-run`, and `--skip-preflight-network` flags as `pm linear sync`.
 
-```bash
+```text
 pm linear import --team ENG
 pm linear import --team ENG --project "Q3 Roadmap" --limit 50
 pm linear import --team ENG --dry-run
@@ -308,10 +304,12 @@ re-emit them as Linear labels, so the round-trip is lossless and clean.
   for a field that somebody changed in Linear since the last sync, so sync first.
 
 ```bash
-# Preview the payload (no network, no writes)
 pm linear export
+```
 
-# Create the issues in Linear (requires LINEAR_API_KEY)
+The export above previews the payload without network access or writes. To create issues, configure `LINEAR_API_KEY` and use your team slug.
+
+```text
 pm linear export --push --team ENG
 ```
 
@@ -332,7 +330,6 @@ pm linear export --push --team ENG
 > `--map estimate=ignore` to drop estimate.
 
 ```bash
-# Preview the exact Linear mutations that a --push would send (no network)
 pm linear export --dry-run --team ENG
 ```
 
@@ -345,12 +342,16 @@ always reaches Linear and needs a key with **Read** access to the target team.
 It performs no tracker or Linear writes. `linear validate` remains a configuration
 and credential diagnostic; it does not certify mapping compatibility.
 
-```bash
-# Compact TOON by default; JSON for a persisted automation receipt
+The schema report defaults to compact TOON. Use JSON to save the report for automation.
+
+```text
 pm linear schema --team ENG --status-map "Review=in_progress"
 pm --json linear schema --team ENG --status-map "Review=in_progress"
+```
 
-# Copy schemaVersion from the report; use the same mapping when applying
+Copy `schemaVersion` from the report into `--schema-version` and use the same status mapping when you apply it.
+
+```text
 pm linear sync --team ENG --forward-only --status-map "Review=in_progress" \
   --schema-version "linear-schema-v1:<reported-sha256>"
 ```
@@ -414,15 +415,20 @@ returns a compact host-rendered TOON receipt, or JSON with `--json`. No field
 text is included: the reusable observation contains field hashes and revision
 digests. Digests are change indicators, not anonymization of low-entropy data.
 
-```sh
+```text
 pm linear ownership --item pm-example --json > preview.json
-# Review both systems. Only after acknowledging the observation:
+```
+
+Review both systems and acknowledge the observation before running `jq` to save it.
+
+```text
 jq '.observation' preview.json > acknowledged.json
 pm linear ownership --item pm-example --base acknowledged.json --json
 ```
 
 The preview reports `local_edit`, `provider_edit`, `conflict`, `aligned`,
-`unchanged`, or `unknown_base` per field. `disjoint: true` requires local and
+`unchanged`, or `unknown_base` per field. A saved pair with different local and
+provider values reports `unknown_base`. `disjoint: true` requires local and
 provider edits on different fields, with no conflicts or unknown fields. An
 absent, foreign, changed-mapping, malformed, duplicate, or previously divergent
 field base never implies a safe overwrite. Baselines are supplied explicitly;
@@ -510,10 +516,12 @@ shown) — and whether the workspace is ready for writes. Offline by default;
 `--check-network` (opt-in) probes the Linear API to confirm the key is accepted.
 
 ```bash
-pm linear validate                # offline: config presence only
-pm --json linear validate         # structured report
-pm linear validate --check-network # live: confirm the key is accepted (needs key + network)
+pm linear validate
+pm --json linear validate
+pm linear validate --check-network
 ```
+
+The default offline check uses only local configuration.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
@@ -657,15 +665,14 @@ fields it carries:
 ## Development
 
 ```bash
-# Install dev deps
 npm install
 
-# Build TypeScript → dist/
 npm run build
 
-# Watch mode
 npm run dev
 ```
+
+`npm install` installs development dependencies, `npm run build` compiles TypeScript into `dist/`, and `npm run dev` starts watch mode.
 
 The compiled output lands in `dist/index.js`, which is the entry point referenced by `manifest.json`.
 
@@ -709,7 +716,7 @@ linked pm items. It reads incoming Linear `blocks` relations, including archived
 relations, and follows them within declared budgets. Core `pm deps`, pm-context
 and pm-graph continue to handle relationships already available locally.
 
-```sh
+```text
 pm linear closure --items pm-example --max-depth 3 --max-nodes 32 --max-requests 64 --json
 pm linear closure --items pm-one,pm-two --max-relations 128
 ```
@@ -774,7 +781,7 @@ team ID, estimate scale, zero setting and extended-scale setting and retain them
 alongside `estimate:<points>`. They never populate `estimated_minutes` from points.
 An explicit scale-bound lookup can expose minutes in the inspection receipt:
 
-```bash
+```text
 pm linear estimates --team ENG --json
 pm linear import --team ENG --estimate-mapping conversion.json
 pm linear estimates --team ENG --scale reviewed-team.json --limit 20
@@ -815,9 +822,13 @@ clear ambient relationship scope. A fresh retry uses current state and converges
 without replaying a frozen journal. Deleted/reserved identities require explicit
 native inspection and restore; imports never resurrect them implicitly.
 
-```sh
+```text
 pm linear import --team ENG --json
-# Inspect importResults; rerun after resolving an import_conflict.
+```
+
+Check `importResults` and resolve any `import_conflict` before rerunning the sync.
+
+```text
 pm linear sync --team ENG --json
 ```
 
