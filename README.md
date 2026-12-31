@@ -188,34 +188,30 @@ gain one more tag for their Linear project. It mirrors `--status-map`.
 | `"Legacy=ignore"` | Suppress tagging for that specific project |
 
 ```bash
-# Tag every imported item with its Linear project name
 pm linear sync --team ENG --project-map
 
-# Map project names to short tags
 pm linear sync --team ENG --project-map "Mobile App=mobile,Web=web"
 ```
 
 #### Examples
 
 ```bash
-# Sync all open issues from the ENG team
 pm linear sync --team ENG
 
-# Only sync issues currently In Progress
 pm linear sync --team ENG --state "In Progress" --cycle "Sprint 7"
 
-# Restrict to a single Linear project
 pm linear sync --team ENG --project "Q3 Roadmap"
 
-# Custom status mapping (Linear state name -> pm status)
 pm linear sync --team ENG --status-map "In Review=in_progress,Backlog=open"
 
-# Sync up to 200 issues from the BACKEND team
 pm linear sync --team BACKEND --limit 200
 
-# Preview what would be synced (no writes)
 pm linear sync --team ENG --dry-run
 ```
+
+| Example | Behavior |
+| --- | --- |
+| `pm linear sync --team ENG` | Syncs all open issues from the team. |
 
 ---
 
@@ -308,12 +304,12 @@ re-emit them as Linear labels, so the round-trip is lossless and clean.
   for a field that somebody changed in Linear since the last sync, so sync first.
 
 ```bash
-# Preview the payload (no network, no writes)
 pm linear export
 
-# Create the issues in Linear (requires LINEAR_API_KEY)
 pm linear export --push --team ENG
 ```
+
+`pm linear export` previews the payload without network access or writes, and `--push` creates issues in Linear using `LINEAR_API_KEY`.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
@@ -332,7 +328,6 @@ pm linear export --push --team ENG
 > `--map estimate=ignore` to drop estimate.
 
 ```bash
-# Preview the exact Linear mutations that a --push would send (no network)
 pm linear export --dry-run --team ENG
 ```
 
@@ -346,14 +341,16 @@ It performs no tracker or Linear writes. `linear validate` remains a configurati
 and credential diagnostic; it does not certify mapping compatibility.
 
 ```bash
-# Compact TOON by default; JSON for a persisted automation receipt
 pm linear schema --team ENG --status-map "Review=in_progress"
 pm --json linear schema --team ENG --status-map "Review=in_progress"
 
-# Copy schemaVersion from the report; use the same mapping when applying
 pm linear sync --team ENG --forward-only --status-map "Review=in_progress" \
   --schema-version "linear-schema-v1:<reported-sha256>"
 ```
+
+The schema report defaults to compact TOON and can be saved as JSON for automation.
+
+Copy `schemaVersion` from the report and use the same status mapping when you apply it.
 
 Every live sync, native import and legacy import negotiates automatically before
 fetching issues and rechecks the version after fetching, before local writes.
@@ -416,10 +413,11 @@ digests. Digests are change indicators, not anonymization of low-entropy data.
 
 ```sh
 pm linear ownership --item pm-example --json > preview.json
-# Review both systems. Only after acknowledging the observation:
 jq '.observation' preview.json > acknowledged.json
 pm linear ownership --item pm-example --base acknowledged.json --json
 ```
+
+Review both systems and acknowledge the observation before running `jq` to save it.
 
 The preview reports `local_edit`, `provider_edit`, `conflict`, `aligned`,
 `unchanged`, or `unknown_base` per field. `disjoint: true` requires local and
@@ -510,10 +508,12 @@ shown) — and whether the workspace is ready for writes. Offline by default;
 `--check-network` (opt-in) probes the Linear API to confirm the key is accepted.
 
 ```bash
-pm linear validate                # offline: config presence only
-pm --json linear validate         # structured report
-pm linear validate --check-network # live: confirm the key is accepted (needs key + network)
+pm linear validate
+pm --json linear validate
+pm linear validate --check-network
 ```
+
+The default offline check uses only local configuration.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
@@ -657,15 +657,14 @@ fields it carries:
 ## Development
 
 ```bash
-# Install dev deps
 npm install
 
-# Build TypeScript → dist/
 npm run build
 
-# Watch mode
 npm run dev
 ```
+
+`npm install` installs development dependencies, `npm run build` compiles TypeScript into `dist/`, and `npm run dev` starts watch mode.
 
 The compiled output lands in `dist/index.js`, which is the entry point referenced by `manifest.json`.
 
@@ -817,9 +816,10 @@ native inspection and restore; imports never resurrect them implicitly.
 
 ```sh
 pm linear import --team ENG --json
-# Inspect importResults; rerun after resolving an import_conflict.
 pm linear sync --team ENG --json
 ```
+
+Check `importResults` and resolve any `import_conflict` before rerunning the sync.
 
 The SDK has no item precondition ([#1576](https://github.com/unbraind/pm-cli/issues/1576))
 and its workspace transaction does not exclude ordinary writers
