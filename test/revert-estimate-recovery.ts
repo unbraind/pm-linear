@@ -9,12 +9,12 @@ const testFiles = ["test/estimate-units.test.ts"];
 /** Files and selector for the restored checkout. */
 export const restored = { files: ["test/estimate-units.test.ts", "test/smoke.test.ts"], pattern: "forward create lineages|forward retry revalidates|historical and malformed deletion|a peer revision cannot|missing planning revisions|estimate ignore mappings|forward producers and validators|declared host minimum" };
 const floorFiles = ["test/smoke.test.ts"];
-const floorPattern = "declared host minimum";
+const floorPattern = "declared host minimum|manifest host floor matches";
 const floorChanges = [
   ["manifest.json", "pm_min_version", ""], ["package.json", "@unbrained/pm-cli", ">="], ["package-lock.json", "@unbrained/pm-cli", ">="],
 ].map(([source, field, minimum]) => ({
   source, name: `${source} host floor`, testFiles: floorFiles, pattern: floorPattern,
-  before: `"${field}": "${minimum}2026.10.24"`, after: `"${field}": "${minimum}2026.10.4"`,
+  before: `"${field}": "${minimum}2026.11.23"`, after: `"${field}": "${minimum}2026.10.4"`,
 }));
 
 const mutants = [

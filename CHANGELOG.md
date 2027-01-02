@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Require pm 2026.11.23, because with older versions a command started through the SDK can wait forever ([pm-linear-minimum-pm](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-minimum-pm.toon))
+
 ## 2027.1.1 - 2027-01-01
 
 ### Dependencies

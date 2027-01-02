@@ -1378,7 +1378,7 @@ interface PmItem {
 }
 
 const COMPLETE_READ_RECOVERY =
-  "Upgrade @unbrained/pm-cli to >=2026.10.24, repair any unreadable tracker items, " +
+  "Upgrade @unbrained/pm-cli to >=2026.11.23, repair any unreadable tracker items, " +
   "and retry with listAllComplete({ includeBody: true }); diagnostic CLI: " +
   "pm list --all --full --include-body --strict-read --no-truncate " +
   "--output-budget unbounded --output-limit unbounded --json.";
@@ -3558,7 +3558,7 @@ function assertSdkFunction<F extends (...args: never[]) => unknown>(
 ): F {
   if (typeof fn !== "function") {
     throw new CommandError(
-      `Linear import requires @unbrained/pm-cli>=2026.10.24 with the public import SDK, but the installed SDK does not export ${exportName} as a function. Upgrade @unbrained/pm-cli to >=2026.10.24.`,
+      `Linear import requires @unbrained/pm-cli>=2026.11.23 with the public import SDK, but the installed SDK does not export ${exportName} as a function. Upgrade @unbrained/pm-cli to >=2026.11.23.`,
       EXIT_CODE.USAGE,
     );
   }
@@ -3572,7 +3572,7 @@ async function loadImportSdk(): Promise<Partial<typeof PublicSdk>> {
     return await import("@unbrained/pm-cli/sdk");
   } catch (error: unknown) {
     throw new CommandError(
-      `Linear import requires @unbrained/pm-cli>=2026.10.24, but the SDK could not be imported: ${errorMessage(error)}. Install or upgrade @unbrained/pm-cli.`,
+      `Linear import requires @unbrained/pm-cli>=2026.11.23, but the SDK could not be imported: ${errorMessage(error)}. Install or upgrade @unbrained/pm-cli.`,
       EXIT_CODE.USAGE,
     );
   }
