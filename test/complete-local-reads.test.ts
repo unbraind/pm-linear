@@ -1,7 +1,8 @@
 /** Real-tracker acceptance and degraded-envelope controls for local corpus reads. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -10,6 +11,7 @@ import {
   commitImportedItem,
   getItemPath,
   readSettings,
+  runWithActiveExtensions,
   type PmCompleteListResult,
 } from "@unbrained/pm-cli/sdk";
 import { createExtensionTestHarness } from "@unbrained/pm-cli/sdk/testing";
@@ -42,6 +44,31 @@ function isReadRefusal(err: unknown): boolean {
   assert.match(err.message, /listAllComplete.*--strict-read.*--output-limit unbounded/);
   return true;
 }
+
+test("an export has the items of other packages' types, inside and outside of a running pm, and starts none of their hooks", async (t) => {
+  const { root, pm } = await tracker(t);
+  await pm.create({ title: "Own task", type: "Task", createMode: "progressive" });
+  const garden = join(root, "extensions/garden"), hookRan = join(root, "hook-ran");
+  await mkdir(garden, { recursive: true });
+  await writeFile(join(garden, "manifest.json"), JSON.stringify({ name: "garden", version: "1.0.0", entry: "index.js", capabilities: ["schema", "hooks"] }));
+  await writeFile(join(garden, "package.json"), JSON.stringify({ type: "module" }));
+  await writeFile(join(garden, "index.js"), `import { writeFileSync } from "node:fs";
+export default { activate(api) { api.registerItemTypes([{ name: "Plant", folder: "plants" }]); api.hooks.onRead(() => writeFileSync(${JSON.stringify(hookRan)}, "")); } };`);
+  await new PmClient({ cwd: root, pmRoot: root, author: "fixture" }).create({ title: "Tomato", type: "Plant", createMode: "progressive" });
+  const exported = async (): Promise<string> => {
+    await rm(hookRan, { force: true });
+    const harness = await createExtensionTestHarness(extension, { name: "pm-linear", capabilities: ["commands", "schema", "importers", "preflight"] });
+    try {
+      const { result } = await harness.runExporter({ exporter: "linear", pmRoot: root, options: { "dry-run": true } });
+      assert.equal(existsSync(hookRan), false, "no hook of the package runs");
+      return JSON.stringify(result);
+    } finally { await harness.deactivate(); }
+  };
+  for (const text of [await exported(), await runWithActiveExtensions({ path: root }, exported)]) {
+    assert.match(text, /Own task/);
+    assert.match(text, /Tomato/);
+  }
+});
 
 test("complete local corpus exports and matches beyond 10,000 real SDK items", async (t) => {
   const { root, pm } = await tracker(t);
@@ -225,7 +252,7 @@ test("missing resolvable SDK produces a recovery hint on a standalone installed 
   `, target], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /CommandError: Complete local item read refused/);
-  assert.match(run.stdout, /Upgrade @unbrained\/pm-cli to >=2026.11.23/);
+  assert.match(run.stdout, /Upgrade @unbrained\/pm-cli to >=2027.1.2/);
 });
 
 test("import reports unavailable SDK entry points after a real complete tracker read", async (t) => {

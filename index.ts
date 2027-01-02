@@ -1378,7 +1378,7 @@ interface PmItem {
 }
 
 const COMPLETE_READ_RECOVERY =
-  "Upgrade @unbrained/pm-cli to >=2026.11.23, repair any unreadable tracker items, " +
+  "Upgrade @unbrained/pm-cli to >=2027.1.2, repair any unreadable tracker items, " +
   "and retry with listAllComplete({ includeBody: true }); diagnostic CLI: " +
   "pm list --all --full --include-body --strict-read --no-truncate " +
   "--output-budget unbounded --output-limit unbounded --json.";
@@ -1437,11 +1437,33 @@ export async function certifyPmItems(candidate: unknown): Promise<PmItem[]> {
   }
 }
 
+/** List all items with the item types of the installed packages, and start none of their hooks. */
+async function listWithPackageTypes(pmRoot: string): Promise<unknown> {
+  // eslint-disable-next-line no-restricted-syntax -- A static import would prevent loading the extension without the host peer.
+  const sdk = await import("@unbrained/pm-cli/sdk");
+  const host = sdk.getActiveExtensionRegistrations();
+  if (host === null) {
+    try { return await sdk.listAllComplete({ includeBody: true }, { pmRoot, noExtensions: true }); }
+    catch (error) { if ((error as { code?: unknown }).code !== "list_source_incomplete") throw error; }
+  }
+  const itemTypes = host === null
+    ? await sdk.runWithActiveExtensions({ path: pmRoot }, async () => sdk.getActiveExtensionRegistrations()!.item_types)
+    : host.item_types;
+  return sdk.runWithActiveExtensions({ path: pmRoot, noExtensions: true }, async () => {
+    sdk.setActiveExtensionRegistrations({ ...sdk.createEmptyExtensionRegistrationRegistry(), item_types: itemTypes });
+    return sdk.PmClient.forActiveExtensionHost({ pmRoot, noExtensions: true }).listAllComplete({ includeBody: true });
+  });
+}
+
 /**
  * Read every local item in-process, including terminal work and complete bodies.
  *
- * Disables extension discovery so this observational read cannot invoke hooks or
- * recursively re-enter this extension. Lazy loading preserves command discovery
+ * The read runs in a scope of its own, with the item types of the installed
+ * packages and nothing else of them. So it cannot invoke hooks or recursively
+ * re-enter this extension, and it has every item: without these types pm leaves
+ * out the items of a package type, and refuses the list since 2027.1.2. Outside
+ * a running pm the packages are loaded for their types, but only when the
+ * tracker has such an item. Lazy loading preserves command discovery
  * when an old or standalone host cannot resolve the SDK, but reading fails with
  * an actionable CommandError. There is no bounded subprocess fallback.
  *
@@ -1451,8 +1473,7 @@ export async function certifyPmItems(candidate: unknown): Promise<PmItem[]> {
 async function readPmItems(pmRoot: string): Promise<PmItem[]> {
   let result: unknown;
   try {
-    const sdk = await importRuntimeSdk();
-    result = await sdk.listAllComplete({ includeBody: true }, { pmRoot, noExtensions: true });
+    result = await listWithPackageTypes(pmRoot);
   } catch (err: unknown) {
     const message = errorMessage(err);
     throw new CommandError(`Complete local item read refused: ${message}. ${COMPLETE_READ_RECOVERY}`);
@@ -3558,7 +3579,7 @@ function assertSdkFunction<F extends (...args: never[]) => unknown>(
 ): F {
   if (typeof fn !== "function") {
     throw new CommandError(
-      `Linear import requires @unbrained/pm-cli>=2026.11.23 with the public import SDK, but the installed SDK does not export ${exportName} as a function. Upgrade @unbrained/pm-cli to >=2026.11.23.`,
+      `Linear import requires @unbrained/pm-cli>=2027.1.2 with the public import SDK, but the installed SDK does not export ${exportName} as a function. Upgrade @unbrained/pm-cli to >=2027.1.2.`,
       EXIT_CODE.USAGE,
     );
   }
@@ -3572,7 +3593,7 @@ async function loadImportSdk(): Promise<Partial<typeof PublicSdk>> {
     return await import("@unbrained/pm-cli/sdk");
   } catch (error: unknown) {
     throw new CommandError(
-      `Linear import requires @unbrained/pm-cli>=2026.11.23, but the SDK could not be imported: ${errorMessage(error)}. Install or upgrade @unbrained/pm-cli.`,
+      `Linear import requires @unbrained/pm-cli>=2027.1.2, but the SDK could not be imported: ${errorMessage(error)}. Install or upgrade @unbrained/pm-cli.`,
       EXIT_CODE.USAGE,
     );
   }
