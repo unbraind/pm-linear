@@ -14,7 +14,7 @@ const floorChanges = [
   ["manifest.json", "pm_min_version", ""], ["package.json", "@unbrained/pm-cli", ">="], ["package-lock.json", "@unbrained/pm-cli", ">="],
 ].map(([source, field, minimum]) => ({
   source, name: `${source} host floor`, testFiles: floorFiles, pattern: floorPattern,
-  before: `"${field}": "${minimum}2026.10.24"`, after: `"${field}": "${minimum}2026.10.4"`,
+  before: `"${field}": "${minimum}2026.11.23"`, after: `"${field}": "${minimum}2026.10.4"`,
 }));
 
 const mutants = [

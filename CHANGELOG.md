@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Name pm 2026.11.23 as the oldest supported version ([pm-linear-minimum-pm](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-minimum-pm.toon))
+
 ## 2027.1.1 - 2027-01-01
 
 ### Dependencies
