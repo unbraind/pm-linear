@@ -1,0 +1,36 @@
+id: pm-linear-package-types
+title: Export and sync all items in a project with item types of other packages
+description: "pm-linear reads all items without the types of the installed packages. Before pm 2027.1.2 such a list missed the items of a package type and was called complete, so an export left them out without a word. pm 2027.1.2 refuses the list, so linear export, sync and import end with: Complete local item read refused."
+type: Issue
+status: closed
+priority: 1
+tags[1]: compatibility
+created_at: "2027-01-02T14:15:15.013Z"
+updated_at: "2027-01-02T16:23:08.798Z"
+closed_at: "2027-01-02T14:15:26.498Z"
+completed_at: "2027-01-02T14:15:26.498Z"
+author: claude-orchestrator
+acceptance_criteria: "An export has the items of package types, inside and outside of a running pm, and starts no hook of a package."
+repro_steps: "Install a package that registers an item type, create an item of it, and run pm linear export with pm-linear 2027.1.2."
+resolution: "Every local call of this package, reads and writes, runs with the item types of the installed packages and nothing else of them. Outside a running pm the packages are loaded only when pm cannot find an item. Functions that a caller passes in run as before."
+expected_result: "The export, with this item."
+actual_result: "Push, sync, closing and the isolated preview work with an item of a package type, inside and outside of a running pm, and no hook of the other package runs."
+comments[1]{created_at,author,text}:
+  "2027-01-02T16:23:08.797Z",claude-orchestrator,"Review of PR 338: the first version changed only the list. Saving a new link, updating, closing and the isolated preview still missed such items, and CI was red because of a test of the missing SDK that the local selection had left out. Both are fixed, with five tests."
+files[11]{path,scope}:
+  docs/complete-local-reads.md,project
+  docs/estimate-units.md,project
+  index.ts,project
+  manifest.json,project
+  package-lock.json,project
+  package.json,project
+  README.md,project
+  test/complete-local-reads.test.ts,project
+  test/package-types.test.ts,project
+  test/revert-estimate-recovery.ts,project
+  test/smoke.test.ts,project
+tests[2]{command,scope,provenance{author,created_at,source_kind,source_ref}}:
+  node --test --test-name-pattern='items of other packages' test/complete-local-reads.test.ts,project,claude-orchestrator,"2027-01-02T14:15:25.619Z",local_mutation,fix/package-types
+  node --test test/package-types.test.ts,project,claude-orchestrator,"2027-01-02T16:23:06.800Z",local_mutation,fix/package-types
+close_reason: "A test exports a tracker with an item of a package type, inside and outside of a running pm: the item is in the export, and no hook of the package runs."
+body: ""

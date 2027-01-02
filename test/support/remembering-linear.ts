@@ -43,7 +43,7 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
       return next.lose ? undefined : { data: { issueCreate: { success: true, issue: created } } };
     }
     if (query.includes("issueUpdate")) return { data: { issueUpdate: { success: true, issue: Object.assign(known!, fields) } } };
-    if (query.includes("issue(id:")) return { data: { issue: known ? { ...known, team: { id: next.team ?? "team" } } : null } };
+    if (query.includes("issue(id:")) return { data: { issue: known ? { updatedAt: "2026-01-01T00:00:00.000Z", ...known, labels: { ...known.labels, pageInfo: { hasNextPage: false } }, team: { id: next.team ?? "team", key: teamKey(known), issueEstimationType: "notUsed", issueEstimationAllowZero: false, issueEstimationExtended: false } } : null } };
     const states = { nodes: Object.entries(STATES).map(([state, { name }]) => ({ id: `${key}-${state}`, name })) };
     return { data: { teams: { nodes: [{ id: "team", states, labels: { nodes: LABELS.map((name) => ({ id: `${key}-${name.toLowerCase()}`, name })) }, cycles: { nodes: [] } }] } } };
   };
@@ -60,12 +60,14 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
   await listen(server);
   const root = managedWorkspace(t, "pm-linear-remember-", { close: () => closeServer(server) });
   const dispatch = workspaceDispatch(await getHarness(), root);
-  /** Run a command of the package against this Linear. */
-  const linked = async <T>(run: () => Promise<{ result?: unknown }>) => {
-    let result: unknown;
-    await withLinearEnv(`http://127.0.0.1:${getPort(server)}`, async () => { ({ result } = await run()); });
-    return result as T;
+  /** Run anything against this Linear. */
+  const connected = async <T>(run: () => Promise<T>): Promise<T> => {
+    let result: T;
+    await withLinearEnv(`http://127.0.0.1:${getPort(server)}`, async () => { result = await run(); });
+    return result!;
   };
+  /** Run a command of the package against this Linear. */
+  const linked = async <T>(run: () => Promise<{ result?: unknown }>) => (await connected(run)).result as T;
   /** Run pm in the tracker and read its answer. */
   const pm = (...args: string[]) => {
     const { status, stdout, stderr } = spawnFixturePm(["--path", root, ...args, "--json"]);
@@ -73,7 +75,7 @@ export async function rememberingLinear(t: TestContext, issues: LinearIssue[]) {
     return JSON.parse(stdout);
   };
   return {
-    root, issues, sent, next, pm,
+    root, issues, sent, next, pm, connected,
     push: (options: Record<string, unknown> = {}) => linked<{ created: number; updated: number; unchanged: number; skipped: number; exportConflicts?: Array<{ pmId: string }> }>(() => dispatch.exporter({ push: true, team: "ENG", ...options }, true)),
     sync: (options: Record<string, unknown> = {}) => linked<unknown>(() => dispatch.command("linear sync", { team: "ENG", ...options }, true)),
     /** Every item with its own words, oldest first. */

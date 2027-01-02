@@ -999,7 +999,7 @@ test("the manifest host floor matches the package peer floor", () => {
 test("the declared host minimum covers every required estimate writer SDK capability", () => {
   const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8")) as { pm_min_version: string };
   const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8")) as { packages: Record<string, { peerDependencies?: Record<string, string> }> };
-  assert.equal(manifest.pm_min_version, "2026.11.23", "the declared minimum must include guarded schema loading");
+  assert.equal(manifest.pm_min_version, "2027.1.2", "the declared minimum must include guarded schema loading");
   assert.equal(lock.packages[""].peerDependencies?.["@unbrained/pm-cli"], `>=${manifest.pm_min_version}`);
   for (const key of ["loadGuardedRuntimeSchema", "previewItemMutations", "RelationshipGraph", "readHistoryEntries", "PmClient"] as const) assert.equal(typeof hostSdk[key], "function", key);
   for (const key of ["canonicalDocument", "emptyImportedDocument", "listAllComplete", "readSettings", "readLocatedItem", "locateItem", "resolveRuntimeStatusRegistry", "normalizeStatusInput", "isTerminalStatus"] as const) assert.equal(typeof hostRuntime[key], "function", key);
@@ -1021,9 +1021,9 @@ test("the pm host gate refuses every version below the declared floor", () => {
     assert.equal(checkExtensionManifestCompatibility(manifest, { pmVersion }).compatible, false,
       "hosts without the guarded schema contract must be refused before dispatch");
   }
-  assert.equal(checkExtensionManifestCompatibility(manifest, { pmVersion: "2026.11.23" }).compatible, true);
+  assert.equal(checkExtensionManifestCompatibility(manifest, { pmVersion: "2027.1.2" }).compatible, true);
   assert.equal(
-    checkExtensionManifestCompatibility(manifest, { pmVersion: "2027.1.1" }).compatible,
+    checkExtensionManifestCompatibility(manifest, { pmVersion: "2030.1.1" }).compatible,
     true,
     "a floor must not reject later hosts: that is what an exact pin would do",
   );

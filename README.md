@@ -34,7 +34,7 @@ Fetches issues from a Linear team and upserts them as pm items, keeping identifi
 
 ## Requirements
 
-- pm-cli / `@unbrained/pm-cli` SDK `>=2026.11.23`, resolvable from the installed extension
+- pm-cli / `@unbrained/pm-cli` SDK `>=2027.1.2`, resolvable from the installed extension
 - Node.js `>=22.18.0`
 - A Linear API key with read access to the relevant teams (only for **live**
   paths; every `--dry-run` and offline `validate` works without one)

@@ -8,6 +8,7 @@ import type {
 import http from "node:http";
 import https from "node:https";
 import crypto from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { chmod, cp, lstat, mkdtemp, open, readFile, readdir, realpath, rm } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1378,7 +1379,7 @@ interface PmItem {
 }
 
 const COMPLETE_READ_RECOVERY =
-  "Upgrade @unbrained/pm-cli to >=2026.11.23, repair any unreadable tracker items, " +
+  "Upgrade @unbrained/pm-cli to >=2027.1.2, repair any unreadable tracker items, " +
   "and retry with listAllComplete({ includeBody: true }); diagnostic CLI: " +
   "pm list --all --full --include-body --strict-read --no-truncate " +
   "--output-budget unbounded --output-limit unbounded --json.";
@@ -1437,11 +1438,77 @@ export async function certifyPmItems(candidate: unknown): Promise<PmItem[]> {
   }
 }
 
+/** The item types that packages register. */
+type ItemTypes = PublicSdk.ExtensionRegistrationRegistry["item_types"];
+
+/** What one operation knows about the item types of the installed packages. */
+interface PackageTypes {
+  /** Tracker with the installed packages. An isolated copy of it has none of their links. */
+  readonly packages: string;
+  /** Set by the first local call. Undefined outside a running pm, until pm cannot find an item: only then the packages are loaded. */
+  types?: Promise<ItemTypes> | undefined;
+}
+const packageTypes = new AsyncLocalStorage<PackageTypes>();
+
+/** Share the item types of the installed packages between all local calls of an operation. Functions that a caller passes in run as before. */
+function withPackageTypes<T>(packages: string, run: () => Promise<T>): Promise<T> {
+  return packageTypes.getStore() ? run() : packageTypes.run({ packages }, run);
+}
+
+/** pm refuses a list, and does not find an item, when it does not know the item's type. Nothing was written then. */
+const needsTypes = (error: unknown): boolean => ["list_source_incomplete", "item_not_found"].includes(String((error as { code?: unknown } | null)?.code));
+
+/** Run one local call with the item types of the packages and nothing else of them, so that none of their hooks runs. */
+function withLentTypes<T>(pmRoot: string, run: (runtime: typeof RuntimeSdk) => Promise<T>): Promise<T> {
+  return withPackageTypes(pmRoot, async () => {
+    const runtime = await importRuntimeSdk(), known = packageTypes.getStore()!;
+    if (!("types" in known)) {
+      const host = runtime.getActiveExtensionRegistrations()?.item_types;
+      known.types = host && Promise.resolve(host);
+    }
+    /** The call in a scope of its own with these types. */
+    const call = (types: ItemTypes): Promise<T> => runtime.runWithActiveExtensions({ path: pmRoot, noExtensions: true }, async () => {
+      if (types.length) {
+        // eslint-disable-next-line no-restricted-syntax -- A static import would prevent loading the extension without the host peer.
+        const sdk = await import("@unbrained/pm-cli/sdk");
+        sdk.setActiveExtensionRegistrations({ ...sdk.createEmptyExtensionRegistrationRegistry(), item_types: types });
+      }
+      return run(runtime);
+    });
+    if (known.types) return call(await known.types);
+    try { return await call([]); }
+    catch (error) {
+      if (!needsTypes(error)) throw error;
+      const types = await (known.types ??= runtime.runWithActiveExtensions({ path: known.packages }, async () => runtime.getActiveExtensionRegistrations()!.item_types));
+      if (types.length === 0) throw error;
+      return call(types);
+    }
+  });
+}
+
+/** The calls of the pm client that this package makes on the local tracker. */
+type LocalClient = Pick<PmClient, "get" | "notes" | "create" | "update" | "listAllComplete">;
+
+/** A client whose calls find the items of package types. A plain client without extensions does not. */
+function localClient(pmRoot: string, author?: string): LocalClient {
+  /** Bind one method of the client to the lent types. */
+  const bound = <K extends keyof LocalClient>(name: K): LocalClient[K] =>
+    ((...args: unknown[]) => withLentTypes(pmRoot, (runtime) => {
+      const client = runtime.PmClient.forActiveExtensionHost({ pmRoot, noExtensions: true, ...(author === undefined ? {} : { author }) });
+      return Reflect.apply(client[name], client, args) as Promise<unknown>;
+    })) as LocalClient[K];
+  return { get: bound("get"), notes: bound("notes"), create: bound("create"), update: bound("update"), listAllComplete: bound("listAllComplete") };
+}
+
 /**
  * Read every local item in-process, including terminal work and complete bodies.
  *
- * Disables extension discovery so this observational read cannot invoke hooks or
- * recursively re-enter this extension. Lazy loading preserves command discovery
+ * The read runs in a scope of its own, with the item types of the installed
+ * packages and nothing else of them. So it cannot invoke hooks or recursively
+ * re-enter this extension, and it has every item: without these types pm leaves
+ * out the items of a package type, and refuses the list since 2027.1.2. Outside
+ * a running pm the packages are loaded for their types, but only when the
+ * tracker has such an item. Lazy loading preserves command discovery
  * when an old or standalone host cannot resolve the SDK, but reading fails with
  * an actionable CommandError. There is no bounded subprocess fallback.
  *
@@ -1451,8 +1518,7 @@ export async function certifyPmItems(candidate: unknown): Promise<PmItem[]> {
 async function readPmItems(pmRoot: string): Promise<PmItem[]> {
   let result: unknown;
   try {
-    const sdk = await importRuntimeSdk();
-    result = await sdk.listAllComplete({ includeBody: true }, { pmRoot, noExtensions: true });
+    result = await localClient(pmRoot).listAllComplete({ includeBody: true });
   } catch (err: unknown) {
     const message = errorMessage(err);
     throw new CommandError(`Complete local item read refused: ${message}. ${COMPLETE_READ_RECOVERY}`);
@@ -1861,7 +1927,12 @@ async function readThreadEvidence(threadId: string, disclosure: "metadata" | "te
  * Re-fetches the complete selected thread to detect observable paging drift; no
  * provider snapshot transaction is claimed. No item creation or git is involved.
  */
-export async function captureLinearThread(options: ThreadCaptureOptions, pmRoot: string): Promise<ThreadCaptureReport> {
+export function captureLinearThread(options: ThreadCaptureOptions, pmRoot: string): Promise<ThreadCaptureReport> {
+  return withPackageTypes(pmRoot, () => captureWithTypes(options, pmRoot));
+}
+
+/** The capture itself, where an item of a package type is found and gets its note. */
+async function captureWithTypes(options: ThreadCaptureOptions, pmRoot: string): Promise<ThreadCaptureReport> {
   const disclosure = options.disclosure ?? "metadata";
   const budget = options.maxOutputBytes ?? 8192;
   if (typeof options.threadId !== "string" || typeof options.itemId !== "string" ||
@@ -1871,7 +1942,7 @@ export async function captureLinearThread(options: ThreadCaptureOptions, pmRoot:
   }
   if (!Number.isInteger(budget) || budget < 1024 || budget > 65536) throw new ThreadCaptureRefusal("budget_exceeded", "Set --max-output-bytes to an integer from 1024 through 65536.");
   if (options.apply && !options.revision) throw new ThreadCaptureRefusal("review_required", "Preview first, review the target and disclosure, then pass --apply --revision with that preview token.");
-  let pm: PmClient;
+  let pm: LocalClient;
   let existing: NotesResult;
   let trackerIdentity: string;
   try {
@@ -1879,7 +1950,7 @@ export async function captureLinearThread(options: ThreadCaptureOptions, pmRoot:
     const canonicalRoot = await realpath(sdk.resolvePmRoot(process.cwd(), pmRoot));
     const settings = await sdk.readSettings(canonicalRoot);
     trackerIdentity = schemaDigest({ root: canonicalRoot, idPrefix: settings.id_prefix });
-    pm = new sdk.PmClient({ pmRoot: canonicalRoot, noExtensions: true, author: "pm-linear" });
+    pm = localClient(canonicalRoot, "pm-linear");
     const result = await pm.notes(options.itemId, { eventType: "linear.thread-evidence.v1", includeMeta: true, outputBudget: "unbounded", outputLimit: "unbounded" });
     // SDK runNotes applies the event filter before its limit. With no limit
     // it returns every matching note or throws if the local read fails.
@@ -2627,7 +2698,13 @@ async function readImportMirror(source: string, projection: (root: string) => Pr
  * Only owned copies ever reach repairing SDK entry points.
  * The source is an absolute, canonical tracker path resolved by the boundary.
  */
-async function readClosureItems(source: string, selections: string[], projection?: (root: string) => Promise<LinearImportReceipt>, entryLimit = 20000): Promise<ClosureReadView> {
+function readClosureItems(source: string, selections: string[], projection?: (root: string) => Promise<LinearImportReceipt>, entryLimit = 20000): Promise<ClosureReadView> {
+  // The copy has no links to the host SDK, so a package may not load there. Its types come from the tracker itself.
+  return withPackageTypes(source, () => readIsolated(source, selections, projection, entryLimit));
+}
+
+/** The isolated read itself, in a copy that is removed afterwards. */
+async function readIsolated(source: string, selections: string[], projection: ((root: string) => Promise<LinearImportReceipt>) | undefined, entryLimit: number): Promise<ClosureReadView> {
   const scratch = await mkdtemp(join(tmpdir(), "pm-linear-read-"));
   const bootstrap = join(scratch, "bootstrap");
   let files = 0;
@@ -2661,8 +2738,8 @@ async function readClosureItems(source: string, selections: string[], projection
     const settingsPath = sdk.getSettingsPath(bootstrap);
     // Missing configuration is recoverable only in the owned bootstrap copy.
     if (!await sdk.pathExists(settingsPath)) await sdk.writeFileAtomic(settingsPath, JSON.stringify(settings));
-    const registry = sdk.resolveItemTypeRegistry(settings);
     const items = await readPmItems(bootstrap);
+    const registry = await withLentTypes(bootstrap, async () => sdk.resolveItemTypeRegistry(settings, sdk.getActiveExtensionRegistrations()));
     const selectedIds: Array<string | null> = [];
     for (const id of selections) {
       const located = await sdk.locateItem(bootstrap, id, settings.id_prefix, settings.item_format, registry.type_to_folder);
@@ -2685,7 +2762,7 @@ async function readClosureItems(source: string, selections: string[], projection
         }
         // The successful outcome certifies the selected native ID. The SDK
         // get throws if its item is unreadable or disappeared.
-        const pm = new sdk.PmClient({ pmRoot: bootstrap, noExtensions: true });
+        const pm = localClient(bootstrap);
         projected = (await pm.get(outcomes[0].id!, { depth: "deep" })).item;
       } else estimateResult = result;
     }
@@ -2899,7 +2976,7 @@ async function observeEstimateTarget(pmRoot: string, id: string, boundary?: Sync
   const sdk = await loadImportSdk();
   const readHistory = assertSdkFunction(sdk.readHistoryEntries, "readHistoryEntries");
   const settings = await runtime.readSettings(pmRoot);
-  const registry = runtime.resolveItemTypeRegistry(settings);
+  const registry = await withLentTypes(pmRoot, async () => runtime.resolveItemTypeRegistry(settings, runtime.getActiveExtensionRegistrations()));
   const historyPath = runtime.getHistoryPath(pmRoot, id);
   const before = await readHistory(historyPath, id);
   await boundary?.("revision_history_read", id);
@@ -2957,7 +3034,7 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
   const nativeSchema = (await assertSdkFunction(sdk.loadGuardedRuntimeSchema, "loadGuardedRuntimeSchema")(pmRoot, settings.schema)).schema;
   const registry = runtime.resolveRuntimeStatusRegistry(nativeSchema);
   // Bind the tracker without changing process.cwd() inside the preview mirror's extension scope.
-  const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author });
+  const pm = localClient(pmRoot, author);
   const results: LinearImportOutcome[] = [];
   // Quarantine duplicates in both native provenance and the selected provider
   // batch. Missing unique matches never grant ownership of a fresh identity.
@@ -3052,9 +3129,10 @@ async function importEstimateBatch(pmRoot: string, options: SyncOptions, entries
         // guarded mirror omits that code pointer without following it; native
         // preview then validates only regular tracker data in the owned copy.
         await readImportMirror(pmRoot, async (copy) => {
-          await assertSdkFunction(sdk.previewItemMutations, "previewItemMutations")({ pmRoot: copy,
+          const preview = assertSdkFunction(sdk.previewItemMutations, "previewItemMutations");
+          await withLentTypes(copy, () => preview({ pmRoot: copy,
             transactionId: `linear-preview-${schemaDigest([id, expected, values])}`, author,
-            mutations: [{ op: "update", id, options: values }] });
+            mutations: [{ op: "update", id, options: values }] }));
           return { synced: 0, created: 0, updated: 0, skipped: 0, team: options.team };
         });
       }
@@ -3298,7 +3376,7 @@ function relationStep(issues: readonly LinearIssue[], linked: Record<string, PmI
       const registry = assertSdkFunction((await loadImportSdk()).resolveWorkspaceRelationshipKindRegistry, "resolveWorkspaceRelationshipKindRegistry")();
       const { changes, leftOut } = planRelations(issues.filter(({ id }) => settled.has(id)), itemOf, (id) => linearIds.get(id), registry, (field) => fieldIsIgnored(fieldMap, field));
       const issueOf = new Map([...settled].map(([linearId, item]) => [item, byId.get(linearId)!]));
-      const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
+      const pm = localClient(pmRoot, runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear"));
       /** The item as it is right before a write, so that a change made during the import stays. */
       const now = async (item: string) => (await observeEstimateTarget(pmRoot, item)).document!.metadata;
       /** The description of a linked item, which has one, with the note about its parent from Linear. */
@@ -3558,7 +3636,7 @@ function assertSdkFunction<F extends (...args: never[]) => unknown>(
 ): F {
   if (typeof fn !== "function") {
     throw new CommandError(
-      `Linear import requires @unbrained/pm-cli>=2026.11.23 with the public import SDK, but the installed SDK does not export ${exportName} as a function. Upgrade @unbrained/pm-cli to >=2026.11.23.`,
+      `Linear import requires @unbrained/pm-cli>=2027.1.2 with the public import SDK, but the installed SDK does not export ${exportName} as a function. Upgrade @unbrained/pm-cli to >=2027.1.2.`,
       EXIT_CODE.USAGE,
     );
   }
@@ -3572,7 +3650,7 @@ async function loadImportSdk(): Promise<Partial<typeof PublicSdk>> {
     return await import("@unbrained/pm-cli/sdk");
   } catch (error: unknown) {
     throw new CommandError(
-      `Linear import requires @unbrained/pm-cli>=2026.11.23, but the SDK could not be imported: ${errorMessage(error)}. Install or upgrade @unbrained/pm-cli.`,
+      `Linear import requires @unbrained/pm-cli>=2027.1.2, but the SDK could not be imported: ${errorMessage(error)}. Install or upgrade @unbrained/pm-cli.`,
       EXIT_CODE.USAGE,
     );
   }
@@ -3750,7 +3828,14 @@ export async function importLinearAtomic(pmRoot: string, team: string, entries: 
 }
 
 /** Apply prepared rows per item, retaining earlier successes and reporting every refused or uncertain row. */
-export async function importLinearForwardOnly(pmRoot: string, team: string, entries: readonly PreparedLinearImport[], opts: AtomicImportOptions = {}): Promise<LinearImportReceipt & {
+export function importLinearForwardOnly(pmRoot: string, team: string, entries: readonly PreparedLinearImport[], opts: AtomicImportOptions = {}): Promise<LinearImportReceipt & {
+  imported: number; recovered: boolean; transactionId: string; recoveredItems?: number; itemIds: Map<string, string>;
+}> {
+  return withPackageTypes(pmRoot, () => applyForwardOnly(pmRoot, team, entries, opts));
+}
+
+/** The apply itself, where the items of package types are found and can be written. */
+async function applyForwardOnly(pmRoot: string, team: string, entries: readonly PreparedLinearImport[], opts: AtomicImportOptions): Promise<LinearImportReceipt & {
   imported: number; recovered: boolean; transactionId: string; recoveredItems?: number; itemIds: Map<string, string>;
 }> {
   for (const entry of entries) assertLiteralImportValues(entry);
@@ -3778,11 +3863,12 @@ export async function importLinearForwardOnly(pmRoot: string, team: string, entr
  * unless the caller injects `fetchIssues`, and the team's schema, unless it injects both or
  * `negotiateSchema`; a set `schemaVersion` always needs the schema. Issues whose Linear provenance is claimed by two local items are
  * skipped, as are those outside `--state`/`--cycle` once the limit has been applied. */
-export async function syncLinearIssues(
-  options: SyncOptions,
-  pm_root: string,
-  dependencies: SyncRunDependencies = {},
-): Promise<SyncResult> {
+export function syncLinearIssues(options: SyncOptions, pm_root: string, dependencies: SyncRunDependencies = {}): Promise<SyncResult> {
+  return withPackageTypes(pm_root, () => syncWithTypes(options, pm_root, dependencies));
+}
+
+/** The import itself, where the items of package types are found and can be written. */
+async function syncWithTypes(options: SyncOptions, pm_root: string, dependencies: SyncRunDependencies): Promise<SyncResult> {
   assertLinearImportMode(options.atomic, options.forwardOnly);
   if (options.estimateMapping !== undefined) canonicalEstimateMapping(options.estimateMapping);
   const apiKey = process.env["LINEAR_API_KEY"];
@@ -4111,10 +4197,12 @@ async function createIssue(apiKey: string, { id, teamId, ...values }: Record<str
 /** Save the link to a new issue in its item. The item's own words stay behind the marker. If Linear got the description because there is no body, it becomes the body as well, where later changes are pushed from. */
 async function linkItem(pmRoot: string, id: string, issue: CreatedIssue, sent: string): Promise<void> {
   const runtime = await importRuntimeSdk();
-  const pm = new runtime.PmClient({ pmRoot, noExtensions: true, author: runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear") });
-  const { item } = await pm.get(id, { depth: "deep" });
-  const seeded = sent && !item.body && sent === item.description;
-  await pm.update(id, { description: linkedDescription(buildProvenance(issue), item.description), ...(seeded ? { body: sent } : {}) });
+  const pm = localClient(pmRoot, runtime.selectImportAuthor(undefined, process.env.PM_AUTHOR ?? "pm-linear"));
+  await withPackageTypes(pmRoot, async () => {
+    const { item } = await pm.get(id, { depth: "deep" });
+    const seeded = sent && !item.body && sent === item.description;
+    await pm.update(id, { description: linkedDescription(buildProvenance(issue), item.description), ...(seeded ? { body: sent } : {}) });
+  });
 }
 
 const ISSUE_UPDATE_MUTATION = `

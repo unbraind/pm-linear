@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Export and sync all items in a project with item types of other packages ([pm-linear-package-types](https://github.com/unbraind/pm-linear/blob/main/.agents/pm/issues/pm-linear-package-types.toon))
+
 ## 2027.1.2 - 2027-01-02
 
 ### Fixed
