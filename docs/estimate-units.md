@@ -134,7 +134,7 @@ message. Historical items and histories still read and export. An operator can
 explicitly restore an intended historical item through the SDK, then retry; the
 importer never restores a deleted item implicitly. New forward-only failures
 produce no tombstones, so a retry recognizes completed items and applies only
-remaining differences. The declared host minimum remains 2026.10.24 in npm and the
+remaining differences. The declared host minimum is 2026.11.23 in npm and the
 manifest, with its development SDK pin unchanged. Packed acceptance covers that
 minimum and current host in all five supported installation layouts.
 The SDK consumer is generated inside the installed host project and imports its

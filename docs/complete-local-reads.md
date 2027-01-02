@@ -14,7 +14,7 @@ await sdk.listAllComplete(
 );
 ```
 
-The minimum peer version is the tested public SDK contract, `2026.10.24`.
+The minimum peer version is `2026.11.23`; this contract exists since `2026.10.24`.
 The package floor also covers the guarded schema and history APIs used by default
 imports. Lazy SDK acquisition remains independent from module discovery. Reads
 require a resolvable SDK; missing/older SDKs produce an actionable `CommandError`.
