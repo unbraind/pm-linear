@@ -1445,17 +1445,14 @@ type ItemTypes = PublicSdk.ExtensionRegistrationRegistry["item_types"];
 interface PackageTypes {
   /** Tracker with the installed packages. An isolated copy of it has none of their links. */
   readonly packages: string;
-  /** Unknown until pm needs them: outside a running pm, the packages are only loaded for an item that it cannot find. */
-  types?: Promise<ItemTypes>;
+  /** Set by the first local call. Undefined outside a running pm, until pm cannot find an item: only then the packages are loaded. */
+  types?: Promise<ItemTypes> | undefined;
 }
 const packageTypes = new AsyncLocalStorage<PackageTypes>();
 
 /** Share the item types of the installed packages between all local calls of an operation. Functions that a caller passes in run as before. */
-async function withPackageTypes<T>(packages: string, run: () => Promise<T>): Promise<T> {
-  if (packageTypes.getStore()) return run();
-  // A missing SDK is reported by the first call that needs it, with what to do about it.
-  const types = await importRuntimeSdk().then((runtime) => runtime.getActiveExtensionRegistrations()?.item_types, () => undefined);
-  return packageTypes.run({ packages, ...(types ? { types: Promise.resolve(types) } : {}) }, run);
+function withPackageTypes<T>(packages: string, run: () => Promise<T>): Promise<T> {
+  return packageTypes.getStore() ? run() : packageTypes.run({ packages }, run);
 }
 
 /** pm refuses a list, and does not find an item, when it does not know the item's type. Nothing was written then. */
@@ -1465,6 +1462,10 @@ const needsTypes = (error: unknown): boolean => ["list_source_incomplete", "item
 function withLentTypes<T>(pmRoot: string, run: (runtime: typeof RuntimeSdk) => Promise<T>): Promise<T> {
   return withPackageTypes(pmRoot, async () => {
     const runtime = await importRuntimeSdk(), known = packageTypes.getStore()!;
+    if (!("types" in known)) {
+      const host = runtime.getActiveExtensionRegistrations()?.item_types;
+      known.types = host && Promise.resolve(host);
+    }
     /** The call in a scope of its own with these types. */
     const call = (types: ItemTypes): Promise<T> => runtime.runWithActiveExtensions({ path: pmRoot, noExtensions: true }, async () => {
       if (types.length) {
