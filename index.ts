@@ -1453,7 +1453,8 @@ const packageTypes = new AsyncLocalStorage<PackageTypes>();
 /** Share the item types of the installed packages between all local calls of an operation. Functions that a caller passes in run as before. */
 async function withPackageTypes<T>(packages: string, run: () => Promise<T>): Promise<T> {
   if (packageTypes.getStore()) return run();
-  const types = (await importRuntimeSdk()).getActiveExtensionRegistrations()?.item_types;
+  // A missing SDK is reported by the first call that needs it, with what to do about it.
+  const types = await importRuntimeSdk().then((runtime) => runtime.getActiveExtensionRegistrations()?.item_types, () => undefined);
   return packageTypes.run({ packages, ...(types ? { types: Promise.resolve(types) } : {}) }, run);
 }
 

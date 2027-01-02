@@ -246,12 +246,17 @@ test("missing resolvable SDK produces a recovery hint on a standalone installed 
   await writeFile(target, await readFile(new URL("../dist/index.js", import.meta.url)));
   await writeFile(join(dirname(target), "relations.js"), await readFile(new URL("../dist/relations.js", import.meta.url)));
   const run = spawnSync(process.execPath, ["--input-type=module", "-e", `
-    const { certifyPmItems } = await import(process.argv[1]);
-    try { await certifyPmItems({}); process.exitCode = 2; }
-    catch (error) { console.log(error.name + ': ' + error.message); }
-  `, target], { encoding: "utf8" });
+    const { certifyPmItems, syncLinearIssues, importLinearForwardOnly, captureLinearThread } = await import(process.argv[1]);
+    const root = process.argv[2];
+    for (const run of [
+      () => certifyPmItems({}), () => syncLinearIssues({ team: "ENG", limit: 1 }, root, { fetchIssues: async () => [] }),
+      () => importLinearForwardOnly(root, "ENG", []), () => captureLinearThread({ itemId: "existing", threadId: "thread" }, root),
+    ]) try { await run(); process.exitCode = 2; } catch (error) { console.log(error.name + ': ' + error.message); }
+  `, target, root], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout, /CommandError: Complete local item read refused/);
+  assert.doesNotMatch(run.stdout, /^(Type)?Error: /m, "every operation explains what to do");
+  assert.equal(run.stdout.match(/^CommandError: Complete local item read refused/gm)?.length, 3);
+  assert.match(run.stdout, /^ThreadCaptureRefusal: .*target_unavailable/m);
   assert.match(run.stdout, /Upgrade @unbrained\/pm-cli to >=2027.1.2/);
 });
 
